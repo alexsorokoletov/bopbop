@@ -15,7 +15,15 @@ export const FAKE_PM_DIR = fileURLToPath(new URL('./fake-pm', import.meta.url));
 // token: null = paste no token (the extension pairs through the native host); userDataDir: a profile to keep.
 export async function launchWithExtension({ token, port = 9333, headless = process.env.BBM_HEADLESS !== '0', extra = [], userDataDir } = {}) {
   const dirs = [EXT_DIR, ...extra].join(',');
-  const chromium = await launchChromium({ headless, userDataDir, args: [`--load-extension=${dirs}`, `--disable-extensions-except=${dirs}`] });
+  const chromium = await launchChromium({
+    headless,
+    userDataDir,
+    args: [
+      `--load-extension=${dirs}`,
+      `--disable-extensions-except=${dirs}`,
+      '--window-size=1280,900',
+    ] /* fixed: Chrome 159's default headless window leaves a 356 px viewport */,
+  });
   const t0 = Date.now();
   let sw;
   while (!sw && Date.now() - t0 < 10000) {

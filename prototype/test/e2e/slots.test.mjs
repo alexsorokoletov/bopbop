@@ -14,7 +14,7 @@ before(async () => {
   token = randomBytes(16).toString('hex');
   chromium = await launchWithExtension({ token: 'not-yet-' + token, port: BASE });
   const { targetInfos } = await chromium.conn.send('Target.getTargets');
-  const sw = targetInfos.find((t) => t.type === 'service_worker');
+  const sw = targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${chromium.extensionId}/`)); // new Chrome runs built-in extension workers too
   const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
   swEval = async (expr) =>
     (await chromium.conn.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, sessionId)).result?.value;
