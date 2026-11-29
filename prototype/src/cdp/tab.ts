@@ -618,11 +618,15 @@ export class Tab {
     const s = this.root;
     await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
     for (let i = 1; i <= count; i++) {
+      let sent = true;
       try {
         await s.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: i, modifiers });
+      } catch (e: any) {
+        if (/passed its deadline/.test(e.message)) sent = false; // the guard stopped it: never reached the page
+        throw e;
       } finally {
-        // the button never stays down, also when the press failed half way
-        await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: i, modifiers });
+        // a press that may have reached the page is always released (no button stays down)
+        if (sent) await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: i, modifiers });
       }
     }
   }

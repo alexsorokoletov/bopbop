@@ -175,3 +175,20 @@ test('a key combo stopped half way still releases the modifiers it pressed', asy
   await assert.rejects(pressKey(session, 'Shift+a'), /passed its deadline/);
   assert.equal(sent.at(-1), 'keyUp Shift', sent.join(', '));
 });
+
+test('a click the deadline stopped before the press sends no release', async () => {
+  const { Tab } = await import('../../src/cdp/tab.ts');
+  const sent = [];
+  const fake = Object.create(Tab.prototype);
+  Object.defineProperty(fake, 'root', {
+    value: {
+      send: async (m, p) => {
+        if (p.type === 'mousePressed') throw new Error('stopped before Input.dispatchMouseEvent: this call passed its deadline');
+        sent.push(p.type);
+        return {};
+      },
+    },
+  });
+  await assert.rejects(fake.mouseClick(10, 10), /passed its deadline/);
+  assert.deepEqual(sent, ['mouseMoved']);
+});

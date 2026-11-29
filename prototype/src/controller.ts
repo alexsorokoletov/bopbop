@@ -500,9 +500,13 @@ export class Controller {
       const { identifier } = await tab.root.send('Page.addScriptToEvaluateOnNewDocument', {
         source: `if (location.origin === ${JSON.stringify(origin)}) for (const [k, v] of ${JSON.stringify(items)}) sessionStorage.setItem(k, v);`,
       });
-      await tab.navigate(url);
-      // cleanup, also after this call's deadline: a script left behind would restore old sessionStorage on reload
-      await outsideCall(() => tab.root.send('Page.removeScriptToEvaluateOnNewDocument', { identifier })).catch(() => {});
+      try {
+        await tab.navigate(url);
+      } finally {
+        // cleanup, also when navigate fails or the call passed its deadline: a script left behind would put the
+        // old sessionStorage back on every reload
+        await outsideCall(() => tab.root.send('Page.removeScriptToEvaluateOnNewDocument', { identifier })).catch(() => {});
+      }
     }
     const nsid = this.#register(String(targetId));
     this.#setCurrent(nsid);
