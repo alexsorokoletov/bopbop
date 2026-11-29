@@ -40,7 +40,9 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           if [ -n "$(npm view "bopbop@$VERSION" version 2>/dev/null)" ]; then
-            echo "::error::bopbop@$VERSION is already on npm: bump prototype/package.json in a PR first"; exit 1
+            # Re-run after a failed registry step: npm already has it, go on to the MCP Registry.
+            echo "::notice::bopbop@$VERSION is already on npm: skipping npm publish (bump prototype/package.json for a new release)"
+            exit 0
           fi
           npm publish --access public --tag "$TAG"
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" >/dev/null
@@ -62,6 +64,12 @@ jobs:
       - name: Publish to the MCP Registry
         run: |
           node -e 'const fs=require("fs");const v=require("./package.json").version;const s=JSON.parse(fs.readFileSync("server.json"));s.version=v;s.packages[0].version=v;fs.writeFileSync("server.json",JSON.stringify(s,null,2)+"\n")'
+          VERSION=$(node -p "require('./package.json').version")
+          # npm takes a few minutes to serve a new version; the registry checks it.
+          for i in $(seq 1 40); do
+            curl -fsS "https://registry.npmjs.org/bopbop/$VERSION" >/dev/null 2>&1 && break
+            echo "waiting for bopbop@$VERSION on npm ($i)"; sleep 15
+          done
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish
           echo "MCP Registry: io.github.alexsorokoletov/bopbop $(node -p "require('./package.json').version")" >> "$GITHUB_STEP_SUMMARY"
