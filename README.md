@@ -5,6 +5,7 @@
 <p align="center"><b>Give any AI agent your Chrome. Better than Claude in Chrome, at a third of the tokens.</b></p>
 
 <p align="center">
+  <a href="https://bopbop.dev">Website</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="bench/README.md">Benchmark</a> ·
   <a href="lessons/lessons.md">Lessons</a> ·
