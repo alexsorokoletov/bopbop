@@ -86,8 +86,64 @@ export async function createBrowser(): Promise<CDPBrowser> {
 
 const isLinkClosed = (e: unknown) => /CDP connection closed/.test((e as Error | undefined)?.message || '');
 
+// Every tool call ends by a deadline: a browser that never answers (a stuck page, a lost debugger reply) must not
+// hold the agent until its client gives up (30 minutes in Claude Code). A call that asks for a longer wait
+// (eval/wait timeout, act steps with timeout/wait) gets that time plus a margin. While it runs, it reports progress.
+function requestedMs(args: any): number {
+  const steps: any[] = Array.isArray(args?.steps) ? args.steps : [];
+  // each act step may wait for a page load: 5 s per step on top of what the steps ask for
+  return (Number(args?.timeout) || 0) + steps.reduce((n, st) => n + 5000 + (Number(st?.timeout) || 0) + (Number(st?.wait) || 0), 0);
+}
+function withDeadline(name: string, cb: (...a: any[]) => Promise<CallToolResult>) {
+  return async (...a: any[]): Promise<CallToolResult> => {
+    const base = Number(process.env.BBM_CALL_TIMEOUT_MS) || 120_000;
+    const asked = requestedMs(a[0]);
+    const limit = asked ? Math.max(base, asked + Math.min(base, 15_000)) : base;
+    const extra = a[a.length - 1];
+    const token = extra?._meta?.progressToken;
+    const t0 = Date.now();
+    const every = Number(process.env.BBM_PROGRESS_MS) || 10_000;
+    const tick =
+      token !== undefined
+        ? setInterval(() => {
+            const sec = Math.round((Date.now() - t0) / 1000);
+            extra
+              .sendNotification({
+                method: 'notifications/progress',
+                params: { progressToken: token, progress: sec, message: `${name} still running (${sec} s)` },
+              })
+              .catch(() => {});
+          }, every)
+        : undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<CallToolResult>((resolve) => {
+      timer = setTimeout(
+        () =>
+          resolve({
+            content: [
+              {
+                type: 'text',
+                text: `error: no answer from the browser in ${limit / 1000} s (${name}): the page or the browser may be stuck. Run tabs list, then navigate reload or open a new tab.`,
+              },
+            ],
+            isError: true,
+          }),
+        limit,
+      );
+    });
+    try {
+      return await Promise.race([cb(...a), deadline]);
+    } finally {
+      clearTimeout(timer);
+      clearInterval(tick);
+    }
+  };
+}
+
 export function buildServer(getController: () => Controller | Promise<Controller>) {
   const server = new McpServer({ name: 'bopbop', version: packageVersion() }, { instructions: INSTRUCTIONS });
+  const register = server.registerTool.bind(server);
+  server.registerTool = ((name: string, config: any, cb: any) => register(name, config, withDeadline(name, cb))) as typeof server.registerTool;
   const text = (s: string): CallToolResult => ({ content: [{ type: 'text', text: s }] });
   const fail = (m: string): CallToolResult => ({ content: [{ type: 'text', text: `error: ${m}` }], isError: true });
   // A notice (e.g. "the browser connection dropped and is back") goes in front of the next result, once.
