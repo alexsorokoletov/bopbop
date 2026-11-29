@@ -17,6 +17,7 @@ import { GROUP_COLORS } from './label.ts';
 import { setupNativePairing } from './native-host.ts';
 import { packageVersion } from './version.ts';
 import { capText } from './format.ts';
+import { runCall, checkCall, outsideCall } from './call.ts';
 import { ControllerSource } from './session.ts';
 import type { CDPBrowser } from './cdp/browser.ts';
 
@@ -86,8 +87,72 @@ export async function createBrowser(): Promise<CDPBrowser> {
 
 const isLinkClosed = (e: unknown) => /CDP connection closed/.test((e as Error | undefined)?.message || '');
 
+// Every tool call ends by a deadline: a browser that never answers (a stuck page, a lost debugger reply) must not
+// hold the agent until its client gives up (30 minutes in Claude Code). A call that asks for a longer wait
+// (eval/wait timeout, act steps with timeout/wait) gets that time plus a margin. While it runs, it reports progress.
+export function requestedMs(args: any): number {
+  const steps: any[] = Array.isArray(args?.steps) ? args.steps : [];
+  // what each act step may take when the browser works: a navigation waits up to 15 s for the load and then
+  // settles; wait_for waits 10 s unless told otherwise; any step settles up to 3 s after it
+  const stepMs = (st: any) =>
+    5000 +
+    (st?.navigate !== undefined ? 15_000 : 0) +
+    (st?.wait_for !== undefined ? Number(st?.timeout) || 10_000 : Number(st?.timeout) || 0) +
+    (Number(st?.wait) || 0);
+  return (Number(args?.timeout) || 0) + steps.reduce((n, st) => n + stepMs(st), 0);
+}
+function withDeadline(name: string, cb: (...a: any[]) => Promise<CallToolResult>) {
+  return async (...a: any[]): Promise<CallToolResult> => {
+    const base = Number(process.env.BBM_CALL_TIMEOUT_MS) || 120_000;
+    const asked = requestedMs(a[0]);
+    const limit = asked ? Math.max(base, asked + Math.min(base, 15_000)) : base;
+    const extra = a[a.length - 1];
+    const token = extra?._meta?.progressToken;
+    const t0 = Date.now();
+    const every = Number(process.env.BBM_PROGRESS_MS) || 10_000;
+    const tick =
+      token !== undefined
+        ? setInterval(() => {
+            const sec = Math.round((Date.now() - t0) / 1000);
+            extra
+              .sendNotification({
+                method: 'notifications/progress',
+                params: { progressToken: token, progress: sec, message: `${name} still running (${sec} s)` },
+              })
+              .catch(() => {});
+          }, every)
+        : undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<CallToolResult>((resolve) => {
+      timer = setTimeout(
+        () =>
+          resolve({
+            content: [
+              {
+                type: 'text',
+                text: `error: no answer from the browser in ${limit / 1000} s (${name}): the page or the browser may be stuck. Run tabs list, then navigate reload or open a new tab.`,
+              },
+            ],
+            isError: true,
+          }),
+        limit,
+      );
+    });
+    const state = { expired: false };
+    try {
+      return await Promise.race([runCall(state, () => cb(...a)), deadline]);
+    } finally {
+      state.expired = true; // a late answer from the browser must not start more actions
+      clearTimeout(timer);
+      clearInterval(tick);
+    }
+  };
+}
+
 export function buildServer(getController: () => Controller | Promise<Controller>) {
   const server = new McpServer({ name: 'bopbop', version: packageVersion() }, { instructions: INSTRUCTIONS });
+  const register = server.registerTool.bind(server);
+  server.registerTool = ((name: string, config: any, cb: any) => register(name, config, withDeadline(name, cb))) as typeof server.registerTool;
   const text = (s: string): CallToolResult => ({ content: [{ type: 'text', text: s }] });
   const fail = (m: string): CallToolResult => ({ content: [{ type: 'text', text: `error: ${m}` }], isError: true });
   // A notice (e.g. "the browser connection dropped and is back") goes in front of the next result, once.
@@ -103,7 +168,8 @@ export function buildServer(getController: () => Controller | Promise<Controller
     async (args: A): Promise<CallToolResult> => {
       let c: Controller;
       try {
-        c = await getController();
+        c = await outsideCall(getController);
+        checkCall('the first browser action'); // the browser connected only after the deadline
       } catch (e: any) {
         return fail(e.message);
       }
@@ -116,7 +182,7 @@ export function buildServer(getController: () => Controller | Promise<Controller
           if (!(typeof retry === 'function' ? retry(args) : retry))
             return fail('the browser connection dropped during this call; the next call reconnects. Take a new snapshot, then run the steps that did not run.');
           try {
-            c = await getController();
+            c = await outsideCall(getController);
             return withNotice(c, await fn(c, args));
           } catch (e2: any) {
             return fail(e2.message);

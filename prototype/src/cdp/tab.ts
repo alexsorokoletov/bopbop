@@ -1,6 +1,7 @@
 // One controlled tab over CDP: frames (incl. cross-origin OOPIFs), isolated-world agent,
 // trusted input, dialogs, console + network buffers, settle-after-action.
 
+import { callExpired, outsideCall } from '../call.ts';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { pressKey } from './keys.ts';
@@ -532,6 +533,7 @@ export class Tab {
         snap = await this.call(fid, 'snapshot', [{ prefix: f.prefix, mode: opts.mode, viewport: opts.viewport, ref }]);
       } catch (e: any) {
         if (depth === 0) throw e; // the page (or the scope) itself: no snapshot, not one with no URL
+        if (callExpired()) throw e; // not an unavailable frame: this call is over and must not return a snapshot
         lines.push(' '.repeat(depth) + `(frame unavailable: ${e.message})`);
         return null;
       }
@@ -617,8 +619,16 @@ export class Tab {
     const s = this.root;
     await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
     for (let i = 1; i <= count; i++) {
-      await s.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: i, modifiers });
-      await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: i, modifiers });
+      let sent = true;
+      try {
+        await s.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: i, modifiers });
+      } catch (e: any) {
+        if (/^stopped before .*passed its deadline/.test(e.message)) sent = false; // the guard stopped it: never reached the page
+        throw e;
+      } finally {
+        // a press that may have reached the page is always released (no button stays down)
+        if (sent) await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: i, modifiers });
+      }
     }
   }
 
@@ -743,9 +753,11 @@ export class Tab {
       intercepted = data;
     });
     await s.send('Input.setInterceptDrags', { enabled: true });
+    let pressed = false;
     try {
       await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a.x, y: a.y });
       await s.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: a.x, y: a.y, button: 'left', clickCount: 1 });
+      pressed = true;
       for (let i = 1; i <= 5; i++) {
         await s.send('Input.dispatchMouseEvent', {
           type: 'mouseMoved',
@@ -760,10 +772,14 @@ export class Tab {
         for (const type of ['dragEnter', 'dragOver', 'drop']) await s.send('Input.dispatchDragEvent', { type, x: b.x, y: b.y, data: intercepted });
       }
       await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b.x, y: b.y, button: 'left', clickCount: 1 });
+      pressed = false;
       return intercepted ? 'html5 drag' : 'mouse drag';
     } finally {
       off();
-      await s.send('Input.setInterceptDrags', { enabled: false }).catch(() => {});
+      // a drag stopped half way does not leave the button down
+      if (pressed) await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b.x, y: b.y, button: 'left', clickCount: 1 }).catch(() => {});
+      // cleanup runs even after this call's deadline: it restores browser state, it does not act
+      await outsideCall(() => s.send('Input.setInterceptDrags', { enabled: false })).catch(() => {});
     }
   }
 
@@ -914,7 +930,7 @@ export class Tab {
         viewport: { w: vp.clientWidth, h: vp.clientHeight },
       };
     } finally {
-      if (marks) for (const f of this.frames.values()) await this.call(f.id, 'marks', [false]).catch(() => {});
+      if (marks) for (const f of this.frames.values()) await outsideCall(() => this.call(f.id, 'marks', [false])).catch(() => {}); // cleanup, also after the deadline
     }
   }
 

@@ -1,5 +1,6 @@
 // Minimal CDP connection over a message transport, with flat sessions.
 // Transport: { send(string), onMessage(cb), onClose(cb), close() }
+import { callExpired } from '../call.ts';
 
 // CDP params and results stay loosely typed: the protocol is large and the code reads only a few fields.
 export type Json = any;
@@ -13,6 +14,11 @@ export interface Transport {
 class CDPError extends Error {
   code?: number;
 }
+
+const isRelease = (method: string, params: Json) =>
+  (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') ||
+  (method === 'Input.dispatchKeyEvent' && params?.type === 'keyUp') ||
+  (method === 'Input.setInterceptDrags' && params?.enabled === false);
 
 export class CDPConnection {
   #nextId = 1;
@@ -38,12 +44,21 @@ export class CDPConnection {
 
   send(method: string, params: Json = {}, sessionId?: string): Promise<Json> {
     if (this.#closed) return Promise.reject(new Error('CDP connection closed'));
+    // a tool call that passed its deadline (the agent already got an error) must not act on the page any more
+    // Releases still go out: a key or button pressed before the deadline must not stay down.
+    if (callExpired() && !isRelease(method, params)) return Promise.reject(new Error(`stopped before ${method}: this call passed its deadline`));
     const id = this.#nextId++;
     const msg: Json = { id, method, params };
     if (sessionId) msg.sessionId = sessionId;
-    return new Promise((resolve, reject) => {
+    const reply = new Promise<Json>((resolve, reject) => {
       this.#pending.set(id, { resolve, reject, method });
       this.transport.send(JSON.stringify(msg));
+    });
+    // a reply that comes after the call's deadline is refused too, so the late call writes no shared state.
+    // Input is the exception: it already reached the page, and the caller must know so that it releases it.
+    return reply.then((v) => {
+      if (callExpired() && !method.startsWith('Input.')) throw new Error(`reply to ${method} came after this call passed its deadline`);
+      return v;
     });
   }
 

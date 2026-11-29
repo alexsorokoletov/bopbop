@@ -1,5 +1,5 @@
 // Key definitions for Input.dispatchKeyEvent.
-import type { CDPSession } from './connection.ts';
+import type { CDPSession, Json } from './connection.ts';
 
 const K: Record<string, [number, string, string?]> = {
   Enter: [13, 'Enter', '\r'],
@@ -71,23 +71,44 @@ export async function pressKey(session: CDPSession, combo: string) {
   const k = parseKey(combo);
   const mods = [1, 2, 4, 8].filter((m) => k.modifiers & m);
   let active = 0;
-  for (const m of mods) {
-    active |= m;
-    const [key, kc] = MOD_KEYS[m];
-    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', modifiers: active, key, code: key + 'Left', windowsVirtualKeyCode: kc });
-  }
+  const down: number[] = []; // modifiers pressed so far: released in finally, also when a step fails
+  let keyDown = false;
+  let keyUp = false;
+  let error: unknown = null;
   const base = { modifiers: k.modifiers, key: k.key, code: k.code, windowsVirtualKeyCode: k.keyCode };
-  // macOS: editing shortcuts need explicit commands
-  const commands: string[] = [];
-  if (process.platform === 'darwin' && k.modifiers & 4 && !(k.modifiers & 3)) {
-    const map: Record<string, string> = { a: 'selectAll', c: 'copy', v: 'paste', x: 'cut', z: 'undo' };
-    if (map[k.key.toLowerCase()]) commands.push(map[k.key.toLowerCase()]);
+  try {
+    for (const m of mods) {
+      active |= m;
+      const [key, kc] = MOD_KEYS[m];
+      await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', modifiers: active, key, code: key + 'Left', windowsVirtualKeyCode: kc });
+      down.push(m);
+    }
+    // macOS: editing shortcuts need explicit commands
+    const commands: string[] = [];
+    if (process.platform === 'darwin' && k.modifiers & 4 && !(k.modifiers & 3)) {
+      const map: Record<string, string> = { a: 'selectAll', c: 'copy', v: 'paste', x: 'cut', z: 'undo' };
+      if (map[k.key.toLowerCase()]) commands.push(map[k.key.toLowerCase()]);
+    }
+    await session.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...base, text: k.text, unmodifiedText: k.text, commands });
+    keyDown = true;
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+    keyUp = true;
+  } catch (e) {
+    error = e;
   }
-  await session.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...base, text: k.text, unmodifiedText: k.text, commands });
-  await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
-  for (const m of mods.reverse()) {
+  // no key stays down, whatever failed above (a call past its deadline stops before the next press)
+  let releaseError: unknown = null;
+  const release = (p: Json) =>
+    session.send('Input.dispatchKeyEvent', p).catch((e) => {
+      releaseError ??= e;
+    });
+  if (keyDown && !keyUp) await release({ type: 'keyUp', ...base });
+  for (const m of down.reverse()) {
     active &= ~m;
     const [key, kc] = MOD_KEYS[m];
-    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: active, key, code: key + 'Left', windowsVirtualKeyCode: kc });
+    await release({ type: 'keyUp', modifiers: active, key, code: key + 'Left', windowsVirtualKeyCode: kc });
   }
+  // the first error is the one to report; a failed release matters when the press itself went well
+  if (error) throw error;
+  if (releaseError) throw releaseError;
 }
