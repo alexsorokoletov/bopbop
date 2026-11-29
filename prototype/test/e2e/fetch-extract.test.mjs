@@ -145,6 +145,12 @@ test('fetched html: links resolve against its <base href>', async () => {
   assert.match(r, new RegExp(`"url":"${srv.base}/listing-cards/item/1"`));
 });
 
+test('css=... >> nth=1 picks the second match (0-based)', async () => {
+  await c.navigate(`${srv.base}/listing-cards/`);
+  const r = await c.evaluate({ expression: '(el) => el.getAttribute("data-id")', ref: 'css=li.card >> nth=1' });
+  assert.equal(r, '102');
+});
+
 test('capText leaves short text alone and marks cut text', () => {
   assert.equal(capText('abc', 10), 'abc');
   assert.equal(capText('x'.repeat(30), 10), 'x'.repeat(10) + '\n… (20 more chars; use maxChars)');

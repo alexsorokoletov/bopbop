@@ -856,6 +856,10 @@ export class Controller {
 
   async #navigate(url: string, sid?: string, { snapshot: mode = 'full' }: { snapshot?: string } = {}, state = { loaded: false }) {
     const history = ['back', 'forward', 'reload'].includes(url);
+    if (!history && this.browser.mode === 'extension' && /^file:/i.test(url))
+      throw new Error(
+        'file:// pages cannot be opened in extension mode (Chrome blocks the debugger there): serve the folder over http (npx serve) and open http://localhost:…, or use BBM_MODE=launch',
+      );
     if (!history) this.checkAllowed(url);
     if (!history && sid == null && this.current == null) await this.newTab();
     const tt = Date.now();

@@ -660,7 +660,8 @@
   function locate(spec, prefix = '') {
     let scope = document.body || document,
       found = null,
-      count = 1;
+      count = 1,
+      lastList = null; // the matches of the last css= part (for nth=)
     for (const part of spec.split(/\s+>>\s+/)) {
       const m = /^(f\d+)?e\d+$/.exec(part);
       if (m) {
@@ -673,6 +674,12 @@
         const all = [...scope.querySelectorAll(part.slice(4))].filter(isVisible);
         found = all[0] || null;
         count = all.length;
+        lastList = all;
+      } else if (/^nth=\d+$/.test(part)) {
+        // "css=li.card >> nth=1": the second match (0-based) of the css part before it
+        if (!lastList) throw new Error('bad locator part "nth=" (use it after css=…, e.g. css=li.card >> nth=1)');
+        found = lastList[+part.slice(4)] || null;
+        count = 1;
       } else if (part.startsWith('text=')) {
         ({ el: found, count } = findText(part.slice(5).replace(/^["']|["']$/g, ''), scope));
       } else if (part.startsWith('role=')) {

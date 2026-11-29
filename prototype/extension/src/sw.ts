@@ -164,8 +164,16 @@ class Session {
         this.label = String(params.label || '').slice(0, 40); // checked by the server (1-5 graphemes)
         this.color = params.color || 'purple'; // checked by the server (one of Chrome's colors)
         try {
-          for (const groupId of this.groupByWindow.values()) {
-            const group = await chrome.tabGroups.update(groupId, { title: this.title, color: this.color });
+          for (const [windowId, groupId] of this.groupByWindow) {
+            const group = await chrome.tabGroups.update(groupId, { title: this.title, color: this.color }).catch((e: Error) => {
+              // the user closed or ungrouped it: forget it; the next agent tab makes a new group with the new name
+              if (/No group with id/.test(e.message)) return null;
+              throw e;
+            });
+            if (group === null) {
+              this.groupByWindow.delete(windowId);
+              continue;
+            }
             if (group?.title !== this.title) throw new Error('Chrome did not apply the tab group title');
           }
           if (this.groupByWindow.size) await rememberColored(this.title, this.color);

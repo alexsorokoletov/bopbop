@@ -126,10 +126,16 @@ test('duplicate copies sessionStorage, joins the agent group, and leaves the use
 
 test('a Chrome rename failure is reported instead of claiming the group was renamed', async () => {
   const previous = c.label;
-  await swEval('chrome.tabs.query({}).then((ts) => chrome.tabs.ungroup(ts.filter((t) => t.groupId !== -1).map((t) => t.id)))');
-  await assert.rejects(c.setLabel('FAIL'), /group/i);
+  const before = await groups();
+  // Chrome refuses the update (not a closed group: that one is forgotten, see below)
+  await swEval('(globalThis.__update = chrome.tabGroups.update, chrome.tabGroups.update = () => Promise.reject(new Error("tab group update failed")), 1)');
+  try {
+    await assert.rejects(c.setLabel('FAIL'), /group/i);
+  } finally {
+    await swEval('(chrome.tabGroups.update = globalThis.__update, 1)');
+  }
   assert.equal(c.label, previous);
-  assert.deepEqual(await groups(), []);
+  assert.deepEqual(await groups(), before);
 });
 
 test('when the current tab closes, the tab used before it becomes current', async () => {
@@ -223,6 +229,21 @@ test('a download the user starts in an idle agent tab is not reported', async ()
     [...c.downloads.keys()].filter((id) => !before.has(id)),
     [],
   );
+});
+
+test('label after the user closed our tab group still works (no "No group with id")', async () => {
+  await c.newTab(`${srv.base}/login-form/?regroup`);
+  await swEval(
+    'chrome.tabGroups.query({}).then((gs) => Promise.all(gs.map((g) => chrome.tabs.query({ groupId: g.id }).then((ts) => chrome.tabs.ungroup(ts.map((t) => t.id))))))',
+  );
+  const r = await c.setLabel('NEW').catch((e) => e.message);
+  assert.equal(r, 'new tab groups will be named Agent:NEW'); // true: no group exists now
+  await c.newTab(`${srv.base}/login-form/?regroup2`);
+  assert.ok((await groups()).includes('Agent:NEW'), JSON.stringify(await groups()));
+});
+
+test('file:// in extension mode is refused at once with what to do', async () => {
+  await assert.rejects(c.navigate('file:///tmp/x.html'), /file:\/\/ pages cannot be opened in extension mode.*http/);
 });
 
 test('close all closes only agent tabs: the user tab stays open', async () => {
