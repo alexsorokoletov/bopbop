@@ -50,9 +50,14 @@ export class CDPConnection {
     const id = this.#nextId++;
     const msg: Json = { id, method, params };
     if (sessionId) msg.sessionId = sessionId;
-    return new Promise((resolve, reject) => {
+    const reply = new Promise<Json>((resolve, reject) => {
       this.#pending.set(id, { resolve, reject, method });
       this.transport.send(JSON.stringify(msg));
+    });
+    // a reply that comes after the call's deadline is refused too, so the late call writes no shared state
+    return reply.then((v) => {
+      if (callExpired() && !isRelease(method, params)) throw new Error(`reply to ${method} came after this call passed its deadline`);
+      return v;
     });
   }
 

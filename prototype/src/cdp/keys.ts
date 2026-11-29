@@ -74,6 +74,7 @@ export async function pressKey(session: CDPSession, combo: string) {
   const down: number[] = []; // modifiers pressed so far: released in finally, also when a step fails
   let keyDown = false;
   let keyUp = false;
+  let error: unknown = null;
   const base = { modifiers: k.modifiers, key: k.key, code: k.code, windowsVirtualKeyCode: k.keyCode };
   try {
     for (const m of mods) {
@@ -92,14 +93,22 @@ export async function pressKey(session: CDPSession, combo: string) {
     keyDown = true;
     await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
     keyUp = true;
-  } finally {
-    // no key stays down, whatever failed above (a call past its deadline stops before the next press)
-    const release = (p: Json) => session.send('Input.dispatchKeyEvent', p).catch(() => {});
-    if (keyDown && !keyUp) await release({ type: 'keyUp', ...base });
-    for (const m of down.reverse()) {
-      active &= ~m;
-      const [key, kc] = MOD_KEYS[m];
-      await release({ type: 'keyUp', modifiers: active, key, code: key + 'Left', windowsVirtualKeyCode: kc });
-    }
+  } catch (e) {
+    error = e;
   }
+  // no key stays down, whatever failed above (a call past its deadline stops before the next press)
+  let releaseError: unknown = null;
+  const release = (p: Json) =>
+    session.send('Input.dispatchKeyEvent', p).catch((e) => {
+      releaseError ??= e;
+    });
+  if (keyDown && !keyUp) await release({ type: 'keyUp', ...base });
+  for (const m of down.reverse()) {
+    active &= ~m;
+    const [key, kc] = MOD_KEYS[m];
+    await release({ type: 'keyUp', modifiers: active, key, code: key + 'Left', windowsVirtualKeyCode: kc });
+  }
+  // the first error is the one to report; a failed release matters when the press itself went well
+  if (error) throw error;
+  if (releaseError) throw releaseError;
 }

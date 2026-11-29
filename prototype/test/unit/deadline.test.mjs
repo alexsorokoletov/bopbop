@@ -192,3 +192,26 @@ test('a click the deadline stopped before the press sends no release', async () 
   await assert.rejects(fake.mouseClick(10, 10), /passed its deadline/);
   assert.deepEqual(sent, ['mouseMoved']);
 });
+
+test('a reply that arrives after the deadline is refused (no late write to shared state)', async () => {
+  const { CDPConnection } = await import('../../src/cdp/connection.ts');
+  const { runCall } = await import('../../src/call.ts');
+  let deliver;
+  const conn = new CDPConnection({ send: () => {}, onMessage: (cb) => (deliver = cb), onClose: () => {}, close: () => {} });
+  const state = { expired: false };
+  const p = runCall(state, () => conn.send('Runtime.evaluate', {}));
+  state.expired = true;
+  deliver(JSON.stringify({ id: 1, result: { value: 'old snapshot' } }));
+  await assert.rejects(p, /passed its deadline/);
+});
+
+test('a failed modifier release after a good key press is reported', async () => {
+  const { pressKey } = await import('../../src/cdp/keys.ts');
+  const session = {
+    send: async (method, p) => {
+      if (p.type === 'keyUp' && p.key === 'Shift') throw new Error('Debugger is not attached');
+      return {};
+    },
+  };
+  await assert.rejects(pressKey(session, 'Shift+a'), /not attached/);
+});
