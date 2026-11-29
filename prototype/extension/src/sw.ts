@@ -473,7 +473,9 @@ const pageKey = (url: string | undefined) => (url || '').replace(/#.*/, '');
 function announcedBy(d: chrome.downloads.DownloadItem) {
   for (const url of [d.url, d.finalUrl]) {
     const a = url ? announced.get(url) : undefined;
-    if (a && Date.now() - a.at < ANNOUNCE_MS) {
+    // and the agent acted just before (an export may take a few seconds to build): a download the user
+    // starts in an idle agent tab stays private
+    if (a && Date.now() - a.at < ANNOUNCE_MS && Date.now() - a.s.lastAgentInput < 10_000) {
       announced.delete(url);
       return a.s;
     }

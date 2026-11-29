@@ -485,7 +485,8 @@ export class Tab {
     }
   }
 
-  async call(fid: string, fn: string, args: Json[] = [], { byValue = true } = {}): Promise<Json> {
+  /** retry=false: the call must not run twice (a request that changes data); a context reset fails instead. */
+  async call(fid: string, fn: string, args: Json[] = [], { byValue = true, retry = true } = {}): Promise<Json> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const f = await this.#ctx(fid);
       try {
@@ -506,7 +507,10 @@ export class Tab {
         }
         return byValue ? res.result.value : res.result;
       } catch (e: any) {
-        if (/Cannot find context|Execution context was destroyed|Inspected target navigated/.test(e.message) && attempt < 2) {
+        const reset = /Cannot find context|Execution context was destroyed|Inspected target navigated/.test(e.message);
+        if (reset && !retry)
+          throw new Error(`the page changed while ${fn} ran: it may or may not have taken effect; check before you run it again`, { cause: e });
+        if (reset && attempt < 2) {
           f.ctx = null;
           await sleep(100);
           continue;

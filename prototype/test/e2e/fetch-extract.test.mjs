@@ -119,6 +119,32 @@ test('under BBM_GUARD fetch allows GET only', async () => {
   await assert.rejects(c3.fetch({ url: '/api/submit', method: 'POST', body: '{}' }), /blocked_by_policy: POST requests/);
 });
 
+test('under the allowlist, fetch does not follow a redirect to another origin', async () => {
+  const c2 = new Controller(browser, { allow: [`${srv.base}`] });
+  await c2.init();
+  await c2.navigate(`${srv.base}/agent-ux/`);
+  const to = encodeURIComponent(`${srv.altBase}/api/health`);
+  await assert.rejects(c2.fetch({ url: `/api/redirect?to=${to}` }), /redirect.*not followed/);
+});
+
+test('without a policy, fetch follows redirects', async () => {
+  await c.navigate(`${srv.base}/agent-ux/`);
+  assert.match(await c.fetch({ url: '/api/redirect?to=/api/health' }), /^200/);
+});
+
+test('a response that never ends times out', async () => {
+  await c.navigate(`${srv.base}/agent-ux/`);
+  const t0 = Date.now();
+  await assert.rejects(c.fetch({ url: '/api/stall', timeout: 1000 }), /timed out after 1000 ms/);
+  assert.ok(Date.now() - t0 < 5000);
+});
+
+test('fetched html: links resolve against its <base href>', async () => {
+  await c.navigate(`${srv.base}/agent-ux/`);
+  const r = await c.fetch({ url: '/base-href/', selector: 'li.item', fields: { url: 'a@href' } });
+  assert.match(r, new RegExp(`"url":"${srv.base}/listing-cards/item/1"`));
+});
+
 test('capText leaves short text alone and marks cut text', () => {
   assert.equal(capText('abc', 10), 'abc');
   assert.equal(capText('x'.repeat(30), 10), 'x'.repeat(10) + '\n… (20 more chars; use maxChars)');

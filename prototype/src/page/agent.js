@@ -1263,25 +1263,35 @@
 
   /** A request from this frame, so it has the page's origin and cookies. HTML comes back as text, or as rows
    *  with selector (+ fields). A network or CORS failure returns { error } for the server to explain. */
-  /** @param {{ url: string, method?: string, headers?: Record<string, string>, body?: string, selector?: string, fields?: Record<string, string>, maxRows?: number }} opts */
-  async function fetchUrl({ url, method = 'GET', headers, body, selector, fields, maxRows }) {
+  /** @param {{ url: string, method?: string, headers?: Record<string, string>, body?: string, selector?: string, fields?: Record<string, string>, maxRows?: number, noRedirect?: boolean, timeoutMs?: number }} opts */
+  // noRedirect: under an allowlist or guard a redirect could reach a URL the policy blocks; do not follow it.
+  // timeoutMs covers the headers and the whole body (a stream or a stuck server would wait forever).
+  async function fetchUrl({ url, method = 'GET', headers, body, selector, fields, maxRows, noRedirect, timeoutMs = 30000 }) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), timeoutMs);
     /** @type {RequestInit} */
-    const init = { method, headers, credentials: 'include' };
+    const init = { method, headers, credentials: 'include', signal: abort.signal, redirect: noRedirect ? 'manual' : 'follow' };
     if (body != null) init.body = body;
-    let res;
+    let res, raw;
     try {
       res = await fetch(url, init);
+      if (res.type === 'opaqueredirect') return JSON.stringify({ redirected: true });
+      raw = await res.text();
     } catch (e) {
-      return JSON.stringify({ error: String(e?.message || e) });
+      return JSON.stringify(abort.signal.aborted ? { timeout: timeoutMs } : { error: String(e?.message || e) });
+    } finally {
+      clearTimeout(timer);
     }
     const type = (res.headers.get('content-type') || '').split(';')[0].trim();
-    const raw = await res.text();
     let out = raw;
     if (selector || /html/.test(type)) {
       const doc = new DOMParser().parseFromString(raw, 'text/html');
       if (selector) {
         try {
-          out = JSON.stringify(pick(doc, selector, fields, maxRows, (n) => !n.closest('[hidden],template'), res.url));
+          // links resolve as the fetched page would resolve them: against its <base href>, if any
+          const baseHref = doc.querySelector('base[href]')?.getAttribute('href');
+          const base = baseHref ? new URL(baseHref, res.url).href : res.url;
+          out = JSON.stringify(pick(doc, selector, fields, maxRows, (n) => !n.closest('[hidden],template'), base));
         } catch (e) {
           return JSON.stringify({ status: res.status, type, url: res.url, pickError: e.message });
         }

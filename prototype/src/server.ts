@@ -96,7 +96,10 @@ export function buildServer(getController: () => Controller | Promise<Controller
     return n ? { ...r, content: [{ type: 'text', text: n }, ...r.content] } : r;
   };
   const wrap =
-    <A extends { tab?: string }>(fn: (c: Controller, args: A) => Promise<CallToolResult>, { retry = true } = {}) =>
+    <A extends { tab?: string }>(
+      fn: (c: Controller, args: A) => Promise<CallToolResult>,
+      { retry = true }: { retry?: boolean | ((args: A) => boolean) } = {},
+    ) =>
     async (args: A): Promise<CallToolResult> => {
       let c: Controller;
       try {
@@ -110,7 +113,7 @@ export function buildServer(getController: () => Controller | Promise<Controller
         // The browser link dropped during the call: get the new link and run the call again once. Not for act:
         // a whole-call retry could repeat steps that already ran.
         if (isLinkClosed(e)) {
-          if (!retry)
+          if (!(typeof retry === 'function' ? retry(args) : retry))
             return fail('the browser connection dropped during this call; the next call reconnects. Take a new snapshot, then run the steps that did not run.');
           try {
             c = await getController();
@@ -293,10 +296,12 @@ export function buildServer(getController: () => Controller | Promise<Controller
         fields: z.record(z.string(), z.string()).optional(),
         maxRows: z.number().optional(),
         maxChars: z.number().optional().describe('default 20000'),
+        timeout: z.number().optional().describe('ms for the whole response, default 30000'),
         ...tabArg,
       },
     },
-    wrap(async (c, a) => text(await c.fetch(a))),
+    // a request that changes data is not sent again after a dropped link
+    wrap(async (c, a) => text(await c.fetch(a)), { retry: (a) => ['GET', 'HEAD'].includes((a.method || 'GET').toUpperCase()) }),
   );
 
   server.registerTool(

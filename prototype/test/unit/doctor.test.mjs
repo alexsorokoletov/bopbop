@@ -103,3 +103,9 @@ test('report: only off extensions fail with how to turn one on', () => {
   assert.equal(r.ok, false);
   assert.match(r.lines.join('\n'), /✖ every bopbop relay found is off: turn it on at chrome:\/\/extensions/);
 });
+
+test('doctor checks pairing on BBM_RELAY_PORT when it is set, else on the default slots', async () => {
+  const { pairingRange } = await import('../../src/doctor.ts');
+  assert.deepEqual(pairingRange({ BBM_RELAY_PORT: '9471' }), { basePort: 9471, slots: 1 });
+  assert.deepEqual(pairingRange({}), { basePort: 9333, slots: 30 });
+});
