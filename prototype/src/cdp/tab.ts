@@ -707,9 +707,15 @@ export class Tab {
     );
   }
 
-  async upload(ref: string, files: string[]) {
+  /** inPage: the file bytes, sent into the page (extension mode, where the debugger may not read local files). */
+  async upload(ref: string, files: string[], { inPage }: { inPage?: { name: string; type: string; base64: string }[] } = {}) {
     const fid = this.frameForRef(ref);
     const f = this.frames.get(fid)!;
+    ref = (await this.call(fid, 'fileInputIn', [ref, f.prefix])) || ref;
+    if (inPage) {
+      const how = await this.call(fid, 'putFiles', [ref, inPage]);
+      return how === 'input' ? 'files set in the page' : 'files dropped in the page';
+    }
     const info = await this.call(fid, 'info', [ref]);
     if (info.tag === 'input' && info.type === 'file') {
       const obj = await this.call(fid, 'el', [ref], { byValue: false });

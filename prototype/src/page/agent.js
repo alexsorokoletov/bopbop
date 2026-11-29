@@ -670,7 +670,10 @@
         found = r.el;
         count = 1;
       } else if (part.startsWith('css=')) {
-        const all = [...scope.querySelectorAll(part.slice(4))].filter(isVisible);
+        // visible matches first; when none, a hidden file input (GitHub's comment box hides it) for an upload
+        const matched = [...scope.querySelectorAll(part.slice(4))];
+        const visible = matched.filter(isVisible);
+        const all = visible.length ? visible : matched.filter(isFileInput);
         found = all[0] || null;
         count = all.length;
       } else if (part.startsWith('text=')) {
@@ -688,6 +691,41 @@
     const r = resolve(ref);
     if (!r.el) throw new Error(r.error);
     return r.el;
+  }
+
+  const isFileInput = (e) => e.localName === 'input' && e.type === 'file';
+  // An upload aimed at a label or a drop area with a file input inside goes to that input.
+  function fileInputIn(ref, prefix) {
+    const target = el(ref);
+    if (isFileInput(target)) return ref;
+    const inner = [target.control, target.querySelector('input[type=file]'), target.closest('label')?.control].find((e) => e && isFileInput(e));
+    return inner ? refOfEl(inner, prefix).ref : null;
+  }
+
+  // Upload without the browser's file access (extension mode: chrome.debugger refuses DOM.setFileInputFiles
+  // and file drops unless the user allowed file URLs): build File objects from bytes sent by the server.
+  // A file input gets them through DataTransfer + input/change; anything else gets a drop with the files.
+  function putFiles(ref, files) {
+    const target = el(ref);
+    const dt = new DataTransfer();
+    for (const f of files) {
+      const bin = atob(f.base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      dt.items.add(new File([bytes], f.name, { type: f.type, lastModified: Date.now() }));
+    }
+    if (target.localName === 'input' && target.type === 'file') {
+      target.files = dt.files;
+      target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+      return 'input';
+    }
+    target.scrollIntoView({ block: 'center', inline: 'center' });
+    const b = target.getBoundingClientRect();
+    const at = { clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 };
+    for (const type of ['dragenter', 'dragover', 'drop'])
+      target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: dt, ...at }));
+    return 'drop';
   }
 
   // Scroll into view and return the click point in frame-viewport coordinates.
@@ -1499,6 +1537,8 @@
   }
 
   globalThis.__bbm = {
+    putFiles,
+    fileInputIn,
     perf,
     effect,
     extract,
