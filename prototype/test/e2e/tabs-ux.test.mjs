@@ -189,6 +189,25 @@ test('a download the user starts while the agent works is not reported to the ag
   );
 });
 
+test('a download from a user tab on the same site, right after agent input, is not reported', async () => {
+  const userUrl = `${srv.base}/agent-ux/?user-tab`;
+  await swEval(`chrome.tabs.create({ url: ${JSON.stringify(userUrl)}, active: false }).then((t) => t.id)`);
+  await new Promise((r) => setTimeout(r, 800));
+  const { targetInfos } = await chromium.conn.send('Target.getTargets');
+  const t = targetInfos.find((x) => x.type === 'page' && x.url === userUrl);
+  const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+  await c.newTab(`${srv.base}/agent-ux/`);
+  await c.act([{ press: 'Tab' }], { snapshot: 'none' }); // agent input just now, in its own tab on the same origin
+  const before = new Set(c.downloads.keys());
+  // the user exports from their own tab: blob: URL, no referrer (as Bing does)
+  await chromium.conn.send('Runtime.evaluate', { expression: `document.getElementById('export-blob').click()`, userGesture: true }, sessionId);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.deepEqual(
+    [...c.downloads.keys()].filter((id) => !before.has(id)),
+    [],
+  );
+});
+
 test('close all closes only agent tabs: the user tab stays open', async () => {
   const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/login-form/?user')}, active: false }).then((t) => t.id)`);
   await c.newTab(`${srv.base}/login-form/?one`);

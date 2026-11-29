@@ -419,6 +419,7 @@ const windowOpened = new Map<number, number[]>(); // agent tabId -> times its pa
 chrome.debugger.onEvent.addListener((source, method, params: Json) => {
   const s = owner.get(source.tabId!);
   if (!s) return;
+  if (method === 'Page.downloadWillBegin') announced.set(params.url, { s, at: Date.now() });
   if (method === 'Page.windowOpen') windowOpened.set(source.tabId!, [...(windowOpened.get(source.tabId!) || []), Date.now()]);
   if (method === 'Target.attachedToTarget') s.childSession.set(params.sessionId, source.tabId!);
   if (method === 'Target.detachedFromTarget') s.childSession.delete(params.sessionId);
@@ -454,26 +455,35 @@ async function adoptPopup(tab: chrome.tabs.Tab) {
 }
 chrome.tabs.onCreated.addListener((tab) => void adoptPopup(tab));
 // A download is an agent's only when it starts right after that agent's input AND comes from one of its tabs:
-// the user's downloads stay private. "From" = the referrer, the URL of a file opened directly, or the page that
-// made a blob: URL. Sites often send only the origin as referrer (GSC) or none with a blob: URL (Bing), so
-// referrer and blob: match on origin; a plain URL must be the tab's page.
+// the user's downloads stay private. Proof of the tab: the agent tab announced the download on its debugger
+// session (Page.downloadWillBegin, with the URL; covers blob: exports with no referrer, as Bing makes), or the
+// referrer / the URL of a file opened directly is an agent tab's page. Never by origin alone: a user tab on the
+// same site would match.
 const downloadOwner = new Map<number, Session>(); // download id -> session
+const announced = new Map<string, { s: Session; at: number }>(); // download URL -> agent session that announced it
 const pageKey = (url: string | undefined) => (url || '').replace(/#.*/, '');
-const originOf = (url: string | undefined) => {
-  try {
-    const o = new URL(url || '').origin; // blob:https://x/uuid -> https://x
-    return o === 'null' ? '' : o;
-  } catch {
-    return '';
+function announcedBy(d: chrome.downloads.DownloadItem) {
+  for (const url of [d.url, d.finalUrl]) {
+    const a = url ? announced.get(url) : undefined;
+    if (a && Date.now() - a.at < 10_000) {
+      announced.delete(url);
+      return a.s;
+    }
   }
-};
+  return undefined;
+}
 async function downloadSession(d: chrome.downloads.DownloadItem) {
+  // the announcement usually comes first; give it a moment if not
+  for (let i = 0; i < 6; i++) {
+    const by = announcedBy(d);
+    if (by) return by;
+    await new Promise((r) => setTimeout(r, 100));
+  }
   const recent = sessions.filter((x) => Date.now() - x.lastAgentInput < 3000).sort((a, b) => b.lastAgentInput - a.lastAgentInput);
-  const pages = new Set([pageKey(d.referrer), pageKey(d.url)].filter(Boolean));
-  const origins = new Set([originOf(d.referrer), d.url.startsWith('blob:') ? originOf(d.url) : ''].filter(Boolean));
+  const from = new Set([pageKey(d.referrer), pageKey(d.url)].filter(Boolean));
   for (const s of recent) {
     const tabs = await Promise.all([...s.agentTabs].map((id) => chrome.tabs.get(id).catch(() => null)));
-    if (tabs.some((t) => t && (pages.has(pageKey(t.url)) || origins.has(originOf(t.url))))) return s;
+    if (tabs.some((t) => t && from.has(pageKey(t.url)))) return s;
   }
   return undefined;
 }
