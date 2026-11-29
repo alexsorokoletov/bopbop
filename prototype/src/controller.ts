@@ -8,6 +8,7 @@ import { Tab, type Allow, type Deny, type Snapshot, type SnapshotOpts, type Wait
 import type { CDPBrowser, TargetInfo } from './cdp/browser.ts';
 import type { Json } from './cdp/connection.ts';
 import { capText, diffLines } from './format.ts';
+import { checkCall } from './call.ts';
 import { checkColor, checkLabel, defaultLabel, type GroupColor } from './label.ts';
 import { DEFAULT_PORT, SLOTS } from './relay.ts';
 import { DEVICES, NETWORKS } from './emulation.ts';
@@ -577,6 +578,7 @@ export class Controller {
       const st = steps[i];
       const label = stepLabel(st);
       try {
+        checkCall(`step ${i + 1} (${label})`);
         const ts = Date.now();
         const note = await this.#runStep(tab, st);
         if (process.env.BBM_TRACE) console.error(`[step] ${label} ${Date.now() - ts}ms`);
@@ -847,6 +849,7 @@ export class Controller {
     if (!history && sid == null && this.current == null) await this.newTab();
     const tt = Date.now();
     const tab = await this.tab(sid);
+    checkCall(`navigating to ${url}`);
     if (process.env.BBM_TRACE) console.error(`[tab] ${Date.now() - tt}ms ${this.current}`);
     tab.events = [];
     await tab.navigate(url);

@@ -17,6 +17,7 @@ import { GROUP_COLORS } from './label.ts';
 import { setupNativePairing } from './native-host.ts';
 import { packageVersion } from './version.ts';
 import { capText } from './format.ts';
+import { runCall, checkCall } from './call.ts';
 import { ControllerSource } from './session.ts';
 import type { CDPBrowser } from './cdp/browser.ts';
 
@@ -89,10 +90,16 @@ const isLinkClosed = (e: unknown) => /CDP connection closed/.test((e as Error | 
 // Every tool call ends by a deadline: a browser that never answers (a stuck page, a lost debugger reply) must not
 // hold the agent until its client gives up (30 minutes in Claude Code). A call that asks for a longer wait
 // (eval/wait timeout, act steps with timeout/wait) gets that time plus a margin. While it runs, it reports progress.
-function requestedMs(args: any): number {
+export function requestedMs(args: any): number {
   const steps: any[] = Array.isArray(args?.steps) ? args.steps : [];
-  // each act step may wait for a page load: 5 s per step on top of what the steps ask for
-  return (Number(args?.timeout) || 0) + steps.reduce((n, st) => n + 5000 + (Number(st?.timeout) || 0) + (Number(st?.wait) || 0), 0);
+  // what each act step may take when the browser works: a navigation waits up to 15 s for the load and then
+  // settles; wait_for waits 10 s unless told otherwise; any step settles up to 3 s after it
+  const stepMs = (st: any) =>
+    5000 +
+    (st?.navigate !== undefined ? 15_000 : 0) +
+    (st?.wait_for !== undefined ? Number(st?.timeout) || 10_000 : Number(st?.timeout) || 0) +
+    (Number(st?.wait) || 0);
+  return (Number(args?.timeout) || 0) + steps.reduce((n, st) => n + stepMs(st), 0);
 }
 function withDeadline(name: string, cb: (...a: any[]) => Promise<CallToolResult>) {
   return async (...a: any[]): Promise<CallToolResult> => {
@@ -131,9 +138,11 @@ function withDeadline(name: string, cb: (...a: any[]) => Promise<CallToolResult>
         limit,
       );
     });
+    const state = { expired: false };
     try {
-      return await Promise.race([cb(...a), deadline]);
+      return await Promise.race([runCall(state, () => cb(...a)), deadline]);
     } finally {
+      state.expired = true; // a late answer from the browser must not start more actions
       clearTimeout(timer);
       clearInterval(tick);
     }
@@ -160,6 +169,7 @@ export function buildServer(getController: () => Controller | Promise<Controller
       let c: Controller;
       try {
         c = await getController();
+        checkCall('the first browser action'); // the browser connected only after the deadline
       } catch (e: any) {
         return fail(e.message);
       }

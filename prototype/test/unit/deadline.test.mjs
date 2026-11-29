@@ -54,3 +54,29 @@ test('a long act batch gets 5 s per step on top of the base deadline', async () 
   const r = await client.callTool({ name: 'act', arguments: { steps: [{ press: 'Tab' }] } });
   assert.notEqual(r.isError, true, r.content[0].text);
 });
+
+test('after the deadline the call stops before its next step (no actions behind the agent)', async () => {
+  process.env.BBM_CALL_TIMEOUT_MS = '300';
+  const { callExpired } = await import('../../src/call.ts');
+  let ranAfter = null;
+  const slow = {
+    ...stuck,
+    // the browser answers late: the first step finishes after the deadline, then the next step would start
+    evaluate: async () => {
+      await new Promise((r) => setTimeout(r, 600));
+      ranAfter = !callExpired();
+      return 'late';
+    },
+  };
+  const client = await connect(slow);
+  const r = await client.callTool({ name: 'eval', arguments: { expression: '1' } });
+  assert.equal(r.isError, true);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(ranAfter, false, 'the late call must see that it expired');
+});
+
+test('navigate and wait_for steps get their real default waits in the deadline', async () => {
+  const { requestedMs } = await import('../../src/server.ts');
+  assert.ok(requestedMs({ steps: Array.from({ length: 10 }, () => ({ navigate: 'https://example.com/' })) }) >= 10 * 20_000);
+  assert.ok(requestedMs({ steps: [{ wait_for: 'Done' }] }) >= 10_000 + 5000);
+});
