@@ -36,15 +36,16 @@ Needs Node.js 24+ and Chrome (or Edge, Brave, Chromium) 125+.
 | `act` | Batched steps; returns step results, events (navigation, dialogs, new tabs, errors) and what changed. Refs or locators: `text=Save`, `css=.bar button`, `e12 >> text=Save`; alternatives `css=textarea, text=Ask` (first match wins); an ambiguous `text=` gives a warning. |
 | `snapshot` | Page structure with refs. `search`, `ref`, `viewport`, `mode=interactive`, `scope=page` (default: the open dialog). |
 | `read` | Page text. `format=markdown`: the main content as Markdown. |
-| `extract` | Tables as rows keyed by column, label/value tables and `<dl>` as fields, as JSON. |
+| `extract` | Tables as rows keyed by column, label/value tables and `<dl>` as fields, as JSON. `selector` + `fields`: one row per card or result, e.g. `{title: ".title", url: "a@href", price: "re:\\$([\\d,.]+)"}`. |
+| `fetch` | An HTTP request from the tab, with its cookies: JSON, HTML as text, or rows with `selector` + `fields`. Reads many pages of a site without opening them. Same origin as the page; other sites only if they allow CORS. |
 | `wait` | Until text appears or goes, a ref is visible, or the URL matches. |
 | `screenshot` | JPEG of the viewport, a ref/locator, a `clip` rect (+`padding`) or the full page; `marks` draws refs. 1280 px wide at most, `scale: full` for 1:1. Returns the captured area in CSS px. |
-| `eval` | JavaScript for values that the other tools do not show. Awaits a returned Promise (`timeout`). One line if the page changed; `snapshot: diff\|full` shows the change. |
+| `eval` | JavaScript for values that the other tools do not show. Awaits a returned Promise (`timeout`). One line if the page changed; `snapshot: diff\|full` shows the change. Output is cut at `maxChars` (default 20000). |
 | `console` | Console messages and page errors; identical messages show once with `×N`. |
 | `network` | Requests with time and size; `id`: phases, headers, bodies; `cookies`; `har` export. |
 | `emulate` | Device presets, viewport, dark mode, reduced motion, network and CPU throttling, `reset`; `window=true` resizes the agent window. |
 | `perf` | Web Vitals with ratings, long tasks, slowest and largest resources, heap and DOM size. |
-| `tabs` | List, open, select (one line), close, duplicate (keeps sessionStorage). Extension mode: `label` names the tab group `Agent:<1-5 letters, digits or emoji>` (default: project initials + slot, e.g. `Agent:CT2`). |
+| `tabs` | List, open, select (one line), close (`all=true`: every agent tab but the current one), duplicate (keeps sessionStorage). Extension mode: `label` names the tab group `Agent:<1-5 letters, digits or emoji>` (default: project initials + slot, e.g. `Agent:CT2`). |
 
 `act` steps: `click`, `type` (+`submit`), `press`, `hover`, `select` (native or custom combobox, verified), `check`/`uncheck`, `upload`, `drag` (+`position`), `click_xy`, `scroll` (+`until`), `wait`, `wait_for`, `dialog`, `navigate`. Any ref field also accepts `text=Label`.
 
@@ -54,7 +55,7 @@ Set them when you add the server, for example `claude mcp add -s user bopbop -e 
 
 | Setting | Effect |
 |---|---|
-| `BBM_GUARD=shop-social` | Blocks Buy now, Place order, checkout pages and Post buttons (step checks, in-page guard, browser-level blocking). Under the guard, JavaScript clicks through `eval` are blocked too. |
+| `BBM_GUARD=shop-social` | Blocks Buy now, Place order, checkout pages and Post buttons (step checks, in-page guard, browser-level blocking). Under the guard, JavaScript clicks through `eval` and `fetch` requests other than GET are blocked too. |
 | `BBM_ALLOW=http://127.0.0.1:*,*.example.com` | Origin allowlist. Fails closed. Enforced in the browser (documents, frames, redirects, popups). |
 | `BBM_UPLOAD_ROOTS=/path/a,/path/b` | Upload files only from these folders (default `~/Downloads`, `$TMPDIR/bbm-uploads`). Hidden files are refused. |
 | `BBM_OUTPUT_DIR=/path` | Where HAR files go (default `~/Downloads/bbm`). The agent gives only a file name. |
@@ -66,6 +67,8 @@ Set them when you add the server, for example `claude mcp add -s user bopbop -e 
 | `BBM_MODE=connect` + `BBM_CDP_URL=http://127.0.0.1:9222` | Use a browser that you started with remote debugging, not the extension. |
 
 ## If it does not work
+
+Run `npx bopbop doctor` first: it checks that the extension is installed once and on, and that it pairs.
 
 | Symptom | Fix |
 |---|---|

@@ -16,6 +16,7 @@ import { listenRelay, listenRelayAuto, SLOTS, DEFAULT_PORT, type RelayServer } f
 import { GROUP_COLORS } from './label.ts';
 import { setupNativePairing } from './native-host.ts';
 import { packageVersion } from './version.ts';
+import { capText } from './format.ts';
 import { ControllerSource } from './session.ts';
 import type { CDPBrowser } from './cdp/browser.ts';
 
@@ -135,17 +136,18 @@ export function buildServer(getController: () => Controller | Promise<Controller
     'tabs',
     {
       description:
-        'List, open, select, close or duplicate tabs. duplicate = copy of the tab with its sessionStorage (keeps sign-ins stored there). select returns one line unless snapshot is set. Extension mode: action=label names your tab group "Agent:<label>": 1-5 letters, digits or emoji for your task (e.g. ALD, CW2, 🧪); empty restores the default. color sets the group color (alone: keeps the name).',
+        'List, open, select, close (all=true: every tab but the current one) or duplicate tabs. duplicate = copy of the tab with its sessionStorage (keeps sign-ins stored there). select returns one line unless snapshot is set. Extension mode: action=label names your tab group "Agent:<label>": 1-5 letters, digits or emoji for your task (e.g. ALD, CW2, 🧪); empty restores the default. color sets the group color (alone: keeps the name).',
       inputSchema: {
         action: z.enum(['list', 'new', 'select', 'close', 'duplicate', 'label']).default('list'),
         tab: z.string().optional(),
         url: z.string().optional(),
+        all: z.boolean().optional(),
         label: z.string().optional(),
         color: z.enum(GROUP_COLORS).optional().describe('action=label: tab group color (default purple)'),
         snapshot: z.enum(['full', 'interactive', 'none']).optional().describe('after new/select/duplicate; default full for new with url, none otherwise'),
       },
     },
-    wrap(async (c, { action, tab, url, label, color, snapshot }) => {
+    wrap(async (c, { action, tab, url, all, label, color, snapshot }) => {
       const snap = async (sid: string | null | undefined, def: string) => {
         const mode = snapshot || def;
         return mode === 'none' ? c.tabLine(sid) : c.snapshot({ mode: mode === 'interactive' ? 'interactive' : undefined });
@@ -162,6 +164,10 @@ export function buildServer(getController: () => Controller | Promise<Controller
       if (action === 'duplicate') {
         const sid = await c.duplicateTab(tab);
         return text(`duplicated as ${sid}\n` + (await snap(sid, 'none')));
+      }
+      if (action === 'close' && all) {
+        const n = await c.closeOthers();
+        return text(`closed ${n} tab${n === 1 ? '' : 's'}\n` + (await c.listTabs()));
       }
       if (action === 'close') {
         await c.closeTab(tab);
@@ -258,10 +264,39 @@ export function buildServer(getController: () => Controller | Promise<Controller
     'extract',
     {
       description:
-        'Structured data as JSON: tables as rows keyed by column, label/value tables and <dl> lists as fields. Use it instead of JavaScript to read tables, records and reports. ref = only that element.',
-      inputSchema: { ref: z.string().optional(), maxRows: z.number().optional().describe('rows per table, default 200'), ...tabArg },
+        'Structured data as JSON: tables as rows keyed by column, label/value tables and <dl> lists as fields. Use it instead of JavaScript to read tables, records and reports. ref = only that element. selector = one row per matching item (cards, results).',
+      inputSchema: {
+        ref: z.string().optional(),
+        selector: z.string().optional().describe('CSS selector of each item'),
+        fields: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe('name -> "css" (text), "css@attr" or "@attr" (links absolute), "re:regex" (item text, group 1), "." = the item; default: item text'),
+        maxRows: z.number().optional().describe('rows per table, default 200'),
+        ...tabArg,
+      },
     },
     wrap(async (c, a) => text(await c.extract(a))),
+  );
+
+  server.registerTool(
+    'fetch',
+    {
+      description:
+        'HTTP request from the tab with its cookies (same origin; other sites only with CORS). Returns status, type, URL, body: JSON, HTML as text, or rows with selector + fields (as in extract). Reads many pages without opening them.',
+      inputSchema: {
+        url: z.string(),
+        method: z.string().optional(),
+        headers: z.record(z.string(), z.string()).optional(),
+        body: z.string().optional(),
+        selector: z.string().optional(),
+        fields: z.record(z.string(), z.string()).optional(),
+        maxRows: z.number().optional(),
+        maxChars: z.number().optional().describe('default 20000'),
+        ...tabArg,
+      },
+    },
+    wrap(async (c, a) => text(await c.fetch(a))),
   );
 
   server.registerTool(
@@ -343,10 +378,11 @@ export function buildServer(getController: () => Controller | Promise<Controller
         frame: z.string().optional().describe('frame prefix like f2'),
         timeout: z.number().optional().describe('ms to wait for a Promise, default 30000'),
         snapshot: z.enum(['none', 'diff', 'full']).optional(),
+        maxChars: z.number().optional().describe('default 20000'),
         ...tabArg,
       },
     },
-    wrap(async (c, a) => text(String(await c.evaluate(a)).slice(0, 20000))),
+    wrap(async (c, a) => text(capText(String(await c.evaluate(a)), a.maxChars || 20000))),
   );
 
   server.registerTool(
@@ -431,7 +467,9 @@ async function main() {
 
 // npx and npm bins run us through a symlink: compare real paths.
 const entry = process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href;
-if (import.meta.url === entry || process.argv[1]?.endsWith('server.ts'))
+if ((import.meta.url === entry || process.argv[1]?.endsWith('server.ts')) && process.argv[2] === 'doctor')
+  void import('./doctor.ts').then(async ({ runDoctor }) => process.exit(await runDoctor()));
+else if (import.meta.url === entry || process.argv[1]?.endsWith('server.ts'))
   main().catch((e) => {
     console.error('[bopbop]', e);
     process.exit(1);

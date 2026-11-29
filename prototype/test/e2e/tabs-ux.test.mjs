@@ -174,3 +174,18 @@ test('a download the user starts while the agent works is not reported to the ag
     [],
   );
 });
+
+test('close all closes only agent tabs: the user tab stays open', async () => {
+  const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/login-form/?user')}, active: false }).then((t) => t.id)`);
+  await c.newTab(`${srv.base}/login-form/?one`);
+  await c.newTab(`${srv.base}/login-form/?two`);
+  await c.closeOthers();
+  assert.equal(c.tabs.size, 1);
+  assert.equal(await swEval(`chrome.tabs.get(${userTab}).then((t) => t.id, () => null)`), userTab);
+  assert.equal((await c.listTabs()).split('\n').length, 1);
+});
+
+test('fetch through the relay sends the page origin', async () => {
+  await c.navigate(`${srv.base}/agent-ux/`);
+  assert.match(await c.fetch({ url: '/listing-cards/', selector: 'li.card', fields: { id: '@data-id' } }), /"rows":\[\{"id":"101"\}/);
+});

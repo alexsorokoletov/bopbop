@@ -79,17 +79,24 @@ function regSet(key: string, value: string): boolean {
   return true;
 }
 
-/** NativeMessagingHosts folders of the installed browsers (the profile folder exists). Creates nothing. */
-export function browserHostDirs({
-  home = homedir(),
-  platform = process.platform,
-  env = process.env,
-}: { home?: string; platform?: string; env?: Record<string, string | undefined> } = {}): string[] {
+type Where = { home?: string; platform?: string; env?: Record<string, string | undefined> };
+
+/** Profile folders of the installed browsers, with a short name (e.g. Google/Chrome). Creates nothing. */
+export function browserDataDirs({ home = homedir(), platform = process.platform, env = process.env }: Where = {}): { name: string; dir: string }[] {
+  if (platform === 'win32') {
+    if (!env.LOCALAPPDATA) return [];
+    return WIN_BROWSERS.map(([d]) => ({ name: d.replace(/\/User Data$/, ''), dir: join(env.LOCALAPPDATA!, d) })).filter((b) => existsSync(b.dir));
+  }
   const root = platform === 'linux' ? env.CHROME_CONFIG_HOME || env.XDG_CONFIG_HOME || join(home, '.config') : home;
   return (BROWSERS[platform] ?? [])
-    .map((p) => join(root, p))
-    .filter((p) => existsSync(p))
-    .map((p) => join(p, 'NativeMessagingHosts'));
+    .map((p) => ({ name: p.replace(/^Library\/Application Support\//, ''), dir: join(root, p) }))
+    .filter((b) => existsSync(b.dir));
+}
+
+/** NativeMessagingHosts folders of the installed browsers (the profile folder exists). Creates nothing. */
+export function browserHostDirs(where: Where = {}): string[] {
+  if ((where.platform ?? process.platform) === 'win32') return []; // Windows finds hosts through the registry
+  return browserDataDirs(where).map((b) => join(b.dir, 'NativeMessagingHosts'));
 }
 
 // The host: one framed request in, one framed reply out (4-byte little-endian length + JSON). No dependencies.

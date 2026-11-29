@@ -233,9 +233,11 @@ class Session {
           await attach();
         } catch (e: any) {
           // Chrome refuses the debugger while another extension's frame (a password manager menu) is in the page.
-          if (!/chrome-extension/.test(e.message)) throw e;
-          await clearForeignFrames(tabId);
-          await attach();
+          if (!FOREIGN_FRAME.test(e.message)) throw e;
+          const ids = await clearForeignFrames(tabId);
+          await attach().catch((e2: Error) => {
+            throw foreignFrameError(e2, ids);
+          });
         }
         this.attached.add(tabId);
         return { sessionId: tabSession(tabId) };
@@ -255,7 +257,15 @@ class Session {
         const tabId = this.tabOf(sessionId);
         if (tabId == null || !this.agentTabs.has(tabId)) throw new Error(`unknown session ${sessionId}`);
         const target: chrome.debugger.DebuggerSession = sessionId.startsWith('tab-') ? { tabId } : { tabId, sessionId };
-        result = await chrome.debugger.sendCommand(target, method, params || {});
+        // Chrome refuses commands while another extension's frame is in the page (it can appear on any load):
+        // remove it and send the command once more.
+        result = await chrome.debugger.sendCommand(target, method, params || {}).catch(async (e: Error) => {
+          if (!FOREIGN_FRAME.test(e.message)) throw e;
+          const ids = await clearForeignFrames(tabId);
+          return chrome.debugger.sendCommand(target, method, params || {}).catch((e2: Error) => {
+            throw foreignFrameError(e2, ids);
+          });
+        });
       }
       this.send({ id, result: result || {} });
     } catch (e: any) {
@@ -351,18 +361,54 @@ class Session {
 }
 
 // Agent tabs only: blur the focused field (managers close their menu on blur) and remove other extensions' iframes.
-async function clearForeignFrames(tabId: number) {
-  await chrome.scripting
+// Extensions whose frames show up in pages, by Web Store id: named in the error when a frame cannot be removed.
+const KNOWN_EXTENSIONS: Record<string, string> = {
+  aeblfdkhhhdcdjpifhhbdiojplfjncoa: '1Password',
+  nngceckbapebfimnlniiiahkandclblb: 'Bitwarden',
+  hdokiejnpimakedhajhdlcegeplioahd: 'LastPass',
+  fdjamakpfbbddfjaooikfcpapjohcfmg: 'Dashlane',
+  kbfnbcaeplbcioakkpcpgfkobkghlhen: 'Grammarly',
+};
+
+const FOREIGN_FRAME = /Cannot access a chrome-extension/;
+
+/** The extension's frame came back after we removed it: name the extension and say what the user can do. */
+function foreignFrameError(e: Error, ids: string[]) {
+  const names = ids.map((id) => KNOWN_EXTENSIONS[id] || `another extension (id ${id})`).join(', ') || 'another extension';
+  return new Error(
+    `${e.message}: ${names} keeps adding its own frame to this page, and Chrome does not let bopbop control a page with another extension's frame. Turn that extension off for this site, or close this tab (tabs action=close) and open another`,
+  );
+}
+
+/** Removes other extensions' frames from an agent tab (Chrome keeps the debugger off a page that has one). Frames
+ *  inside a shadow root, even a closed one (1Password's sign-in helper), go with their host element. Returns the
+ *  ids of the extensions whose frames were found. */
+async function clearForeignFrames(tabId: number): Promise<string[]> {
+  const [res] = await chrome.scripting
     .executeScript({
       target: { tabId },
       func: (own) => {
         (document.activeElement as HTMLElement | null)?.blur?.();
-        for (const f of document.querySelectorAll('iframe')) if (f.src.startsWith('chrome-extension://') && !f.src.startsWith(own)) f.remove();
+        const ids = new Set<string>();
+        const walk = (root: Document | ShadowRoot, host: Element | null) => {
+          for (const el of root.querySelectorAll('*')) {
+            if (el instanceof HTMLIFrameElement && el.src.startsWith('chrome-extension://') && !el.src.startsWith(own)) {
+              ids.add(new URL(el.src).host);
+              (host || el).remove();
+              continue;
+            }
+            const shadow = chrome.dom.openOrClosedShadowRoot(el as HTMLElement);
+            if (shadow) walk(shadow, host || el);
+          }
+        };
+        walk(document, null);
+        return [...ids];
       },
       args: [chrome.runtime.getURL('')],
     })
-    .catch(() => {});
+    .catch(() => []);
   await new Promise((r) => setTimeout(r, 100));
+  return res?.result || [];
 }
 
 const sessions = Array.from({ length: SLOTS }, (_, i) => new Session(i));

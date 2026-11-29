@@ -46,6 +46,23 @@ test('a manager that ignores the opt-out: the session recovers and the step stil
   assert.ok(r2.ok, r2.text);
 });
 
+test('a manager frame inside a closed shadow root at load (1Password sign-in helper): the page still works', async () => {
+  const snap = await c.navigate(`${srv.base}/login-form/?uso`);
+  assert.match(snap, /Sign in/);
+  assert.equal(await c.evaluate({ expression: '!!document.querySelector("com-fake-pm-uso")' }), 'false');
+  const r = await c.act([{ click: 'text=Sign in' }], { snapshot: 'none' });
+  assert.ok(r.ok, r.text);
+});
+
+test('a manager that keeps putting its frame back: the error says which extension and what to do', async () => {
+  await assert.rejects(
+    c.navigate(`${srv.base}/login-form/?uso-sticky`),
+    /another extension \(id [a-p]{32}\) keeps adding its own frame to this page.*Turn that extension off for this site/,
+  );
+  await c.closeTab(); // closing needs no debugger
+  assert.match(await c.navigate(`${srv.base}/login-form/`), /Sign in/);
+});
+
 test('after the debugger is detached from outside, the next call re-attaches', async () => {
   await c.navigate(`${srv.base}/login-form/`);
   const { targetInfos } = await chromium.conn.send('Target.getTargets');

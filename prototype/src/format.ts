@@ -98,3 +98,8 @@ export function diffLines(prev: string[], next: string[]) {
   });
   return { changed: true, added, removed, text: out.join('\n') };
 }
+
+/** Text cut to max chars, with a last line that says how much was left out. */
+export function capText(s: string, max: number) {
+  return s.length <= max ? s : `${s.slice(0, max)}\n… (${s.length - max} more chars; use maxChars)`;
+}
