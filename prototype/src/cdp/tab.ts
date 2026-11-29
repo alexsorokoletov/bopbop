@@ -221,6 +221,8 @@ export class Tab {
         this.foreign.add(frame.id);
         return;
       }
+      // a new document: the frames of the old one are gone (Chrome does not always report each one detached)
+      this.#dropDescendants(frame.id);
       const f = this.#frame(frame.id, s);
       f.url = frame.url;
       if (!frame.parentId) {
@@ -397,6 +399,23 @@ export class Tab {
       for (const c of node.childFrames || []) await visit(c, node.frame.id);
     };
     await visit(frameTree, isRoot ? null : undefined);
+  }
+
+  #dropDescendants(id: string) {
+    const isUnder = (f: Frame) => {
+      let p = f.parentId;
+      for (let hops = 0; p && hops < 50; hops++) {
+        if (p === id) return true;
+        p = this.frames.get(p)?.parentId;
+      }
+      return false;
+    };
+    // find all first: deleting a parent while walking would cut its children's chain
+    const gone = [...this.frames].filter(([, f]) => isUnder(f));
+    for (const [fid, f] of gone) {
+      this.frames.delete(fid);
+      this.prefixes.delete(f.prefix);
+    }
   }
 
   // The main frame owns the empty ref prefix (e12, not f1e12). Another frame's context can be reported
@@ -608,9 +627,21 @@ export class Tab {
   async point(ref: string, opts: { block?: string; noScroll?: boolean; position?: string } = {}) {
     const fid = this.frameForRef(ref);
     await this.#scrollOwners(fid);
-    const p = await this.call(fid, 'point', [ref, opts]);
+    let p = await this.call(fid, 'point', [ref, opts]);
     if (p.error) throw new Error(p.error);
-    const off = await this.frameOffset(fid);
+    let off = await this.frameOffset(fid);
+    // Inside a frame, the scroll that brought the element into view reaches the outer frames asynchronously
+    // (other processes): measure again, without scrolling, until two reads agree.
+    for (let i = 0; i < 5 && fid !== this.mainFrameId; i++) {
+      await sleep(50);
+      const p2 = await this.call(fid, 'point', [ref, { ...opts, noScroll: true }]);
+      if (p2.error) throw new Error(p2.error); // gone or hidden meanwhile: never click the old point
+      const off2 = await this.frameOffset(fid);
+      const same = p2.x === p.x && p2.y === p.y && off2.x === off.x && off2.y === off.y;
+      p = p2;
+      off = off2;
+      if (same) break;
+    }
     return { ...p, x: p.x + off.x, y: p.y + off.y, fid };
   }
 
@@ -633,9 +664,21 @@ export class Tab {
   }
 
   async click(ref: string, opts: ClickOpts = {}) {
-    const p = await this.point(ref);
-    await this.mouseClick(p.x, p.y, opts);
-    return p;
+    let p = await this.point(ref);
+    if (p.fid === this.mainFrameId) {
+      await this.mouseClick(p.x, p.y, opts);
+      return p;
+    }
+    // In a child frame, the browser can send the press to an outer frame while the hit-test data of a frame
+    // in another process is not ready yet (just after a load): check that the element got it, else retry once.
+    for (let attempt = 0; ; attempt++) {
+      await this.call(p.fid, 'armHit', [ref]).catch(() => null);
+      await this.mouseClick(p.x, p.y, opts);
+      const hit = await this.call(p.fid, 'hitResult', [ref]).catch(() => null);
+      if (hit !== false || attempt > 0) return p;
+      await sleep(100);
+      p = await this.point(ref);
+    }
   }
 
   async hover(ref: string) {

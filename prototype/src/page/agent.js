@@ -1531,6 +1531,30 @@
     );
   }
 
+  // Did a press reach the element? armHit before the click, hitResult after it (null: not armed).
+  const hitWatch = new Map();
+  function armHit(ref) {
+    const e = el(ref);
+    hitWatch.get(ref)?.off();
+    const w = { hit: false, off: () => {} };
+    const on = (/** @type {Event} */ ev) => {
+      if (ev.composedPath().includes(e)) w.hit = true;
+    };
+    for (const type of ['pointerdown', 'mousedown']) window.addEventListener(type, on, true);
+    w.off = () => {
+      for (const type of ['pointerdown', 'mousedown']) window.removeEventListener(type, on, true);
+    };
+    hitWatch.set(ref, w);
+    return true;
+  }
+  function hitResult(ref) {
+    const w = hitWatch.get(ref);
+    if (!w) return null;
+    w.off();
+    hitWatch.delete(ref);
+    return w.hit;
+  }
+
   function rect(ref) {
     const b = el(ref).getBoundingClientRect();
     return { x: b.left, y: b.top, w: b.width, h: b.height };
@@ -1564,6 +1588,8 @@
     scroll,
     marks,
     rect,
+    armHit,
+    hitResult,
     hasText,
   };
 })();
