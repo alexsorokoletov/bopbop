@@ -161,3 +161,17 @@ test('an expired call cannot change the current tab', async () => {
   );
   assert.equal(c.current, 't1');
 });
+
+test('a key combo stopped half way still releases the modifiers it pressed', async () => {
+  const { pressKey } = await import('../../src/cdp/keys.ts');
+  const sent = [];
+  const session = {
+    send: async (method, p) => {
+      sent.push(`${p.type} ${p.key}`);
+      if (p.type !== 'keyUp' && p.key === 'a') throw new Error('stopped before Input.dispatchKeyEvent: this call passed its deadline');
+      return {};
+    },
+  };
+  await assert.rejects(pressKey(session, 'Shift+a'), /passed its deadline/);
+  assert.equal(sent.at(-1), 'keyUp Shift', sent.join(', '));
+});

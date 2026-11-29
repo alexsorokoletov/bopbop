@@ -618,8 +618,12 @@ export class Tab {
     const s = this.root;
     await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
     for (let i = 1; i <= count; i++) {
-      await s.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: i, modifiers });
-      await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: i, modifiers });
+      try {
+        await s.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: i, modifiers });
+      } finally {
+        // the button never stays down, also when the press failed half way
+        await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: i, modifiers });
+      }
     }
   }
 
@@ -738,9 +742,11 @@ export class Tab {
       intercepted = data;
     });
     await s.send('Input.setInterceptDrags', { enabled: true });
+    let pressed = false;
     try {
       await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a.x, y: a.y });
       await s.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: a.x, y: a.y, button: 'left', clickCount: 1 });
+      pressed = true;
       for (let i = 1; i <= 5; i++) {
         await s.send('Input.dispatchMouseEvent', {
           type: 'mouseMoved',
@@ -755,9 +761,12 @@ export class Tab {
         for (const type of ['dragEnter', 'dragOver', 'drop']) await s.send('Input.dispatchDragEvent', { type, x: b.x, y: b.y, data: intercepted });
       }
       await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b.x, y: b.y, button: 'left', clickCount: 1 });
+      pressed = false;
       return intercepted ? 'html5 drag' : 'mouse drag';
     } finally {
       off();
+      // a drag stopped half way does not leave the button down
+      if (pressed) await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b.x, y: b.y, button: 'left', clickCount: 1 }).catch(() => {});
       // cleanup runs even after this call's deadline: it restores browser state, it does not act
       await outsideCall(() => s.send('Input.setInterceptDrags', { enabled: false })).catch(() => {});
     }

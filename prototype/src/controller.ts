@@ -8,7 +8,7 @@ import { Tab, type Allow, type Deny, type Snapshot, type SnapshotOpts, type Wait
 import type { CDPBrowser, TargetInfo } from './cdp/browser.ts';
 import type { Json } from './cdp/connection.ts';
 import { capText, diffLines } from './format.ts';
-import { checkCall, callExpired } from './call.ts';
+import { checkCall, callExpired, outsideCall } from './call.ts';
 import { checkColor, checkLabel, defaultLabel, type GroupColor } from './label.ts';
 import { DEFAULT_PORT, SLOTS } from './relay.ts';
 import { DEVICES, NETWORKS } from './emulation.ts';
@@ -501,7 +501,8 @@ export class Controller {
         source: `if (location.origin === ${JSON.stringify(origin)}) for (const [k, v] of ${JSON.stringify(items)}) sessionStorage.setItem(k, v);`,
       });
       await tab.navigate(url);
-      await tab.root.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => {});
+      // cleanup, also after this call's deadline: a script left behind would restore old sessionStorage on reload
+      await outsideCall(() => tab.root.send('Page.removeScriptToEvaluateOnNewDocument', { identifier })).catch(() => {});
     }
     const nsid = this.#register(String(targetId));
     this.#setCurrent(nsid);
