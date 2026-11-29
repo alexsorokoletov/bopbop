@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Attach files</title>
+<!-- Test-only page (no bench task): a drop zone that reads dataTransfer.files (react-dropzone style) and a
+     GitHub-style comment box with a hidden file input inside "Paste, drop, or click to add files". -->
+<style>
+  body { font: 14px system-ui; }
+  #zone { width: 300px; height: 100px; border: 2px dashed #888; display: grid; place-items: center; }
+  #zone.over { border-color: #06c; }
+  .gh input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+</style>
+</head>
+<body>
+<div id="zone" role="button" aria-label="Drop files here">Drop files here</div>
+<p id="dropped">no drop</p>
+<div class="gh">
+  <textarea aria-label="Description"></textarea>
+  <label>Paste, drop, or click to add files <input type="file" id="gh-file" multiple accept="image/*,.txt"></label>
+</div>
+<p id="picked">no file</p>
+<script>
+  const zone = document.getElementById('zone');
+  zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
+  zone.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    const files = [...e.dataTransfer.files];
+    const texts = await Promise.all(files.map((f) => f.text()));
+    document.getElementById('dropped').textContent = 'dropped ' + files.map((f, i) => `${f.name}:${f.type}:${f.size}:${texts[i].trim()}`).join(', ');
+  });
+  document.getElementById('gh-file').addEventListener('change', async (e) => {
+    const files = [...e.target.files];
+    const texts = await Promise.all(files.map((f) => f.text()));
+    document.getElementById('picked').textContent = 'picked ' + files.map((f, i) => `${f.name}:${f.type}:${f.size}:${texts[i].trim()}`).join(', ');
+  });
+</script>
+</body>
+</html>

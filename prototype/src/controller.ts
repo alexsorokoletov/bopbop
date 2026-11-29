@@ -1,9 +1,9 @@
 // Browser-agnostic controller: tabs, snapshot formatting + diffs, batched actions, events.
 // Talks to a driver (today: CDPBrowser + Tab). A BiDi driver would expose the same Tab surface.
 
-import { realpathSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
+import { realpathSync, statSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
-import { sep, join, basename } from 'node:path';
+import { sep, join, basename, extname } from 'node:path';
 import { Tab, type Allow, type Deny, type Snapshot, type SnapshotOpts, type WaitOpts, type ScreenshotOpts } from './cdp/tab.ts';
 import type { CDPBrowser, TargetInfo } from './cdp/browser.ts';
 import type { Json } from './cdp/connection.ts';
@@ -165,6 +165,38 @@ function outputPath(name: string | undefined, ext: string) {
 }
 
 const DEFAULT_UPLOAD_ROOTS = [join(homedir(), 'Downloads'), join(tmpdir(), 'bbm-uploads')];
+
+const MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain',
+  '.csv': 'text/csv',
+  '.json': 'application/json',
+  '.md': 'text/markdown',
+  '.html': 'text/html',
+  '.zip': 'application/zip',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+};
+const IN_PAGE_MAX_BYTES = 50 * 1024 * 1024;
+/** File bytes for an upload sent into the page (checked paths only). */
+function fileBytes(paths: string[]) {
+  const total = paths.reduce((n, p) => n + statSync(p).size, 0);
+  if (total > IN_PAGE_MAX_BYTES) throw new Error(`upload: ${Math.round(total / 1e6)} MB is more than 50 MB, the limit in extension mode`);
+  return paths.map((p) => ({
+    name: basename(p),
+    type: MIME[extname(p).toLowerCase()] || 'application/octet-stream',
+    base64: readFileSync(p).toString('base64'),
+  }));
+}
 
 /** Upload paths must resolve inside an allowed root (default: ~/Downloads, $TMPDIR/bbm-uploads); no dotfiles. BBM_UPLOAD_ROOTS="*" allows all. */
 export function checkUploadPaths(files: string[], roots = process.env.BBM_UPLOAD_ROOTS) {
@@ -781,7 +813,11 @@ export class Controller {
       if ((cur === 'true') !== want) await tab.click(ref);
       return '';
     }
-    if (st.upload !== undefined) return await tab.upload(st.upload, checkUploadPaths(([] as string[]).concat(st.files || [])));
+    if (st.upload !== undefined) {
+      const paths = checkUploadPaths(([] as string[]).concat(st.files || []));
+      // Extension mode: a real install has no file-URL access, so the debugger cannot read local files.
+      return await tab.upload(st.upload, paths, this.browser.mode === 'extension' ? { inPage: fileBytes(paths) } : {});
+    }
     if (st.drag !== undefined) {
       if (st.to === undefined) throw new Error('drag needs to');
       return await tab.drag(st.drag, st.to, { position: st.position });
