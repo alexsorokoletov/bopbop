@@ -5,6 +5,8 @@ name: Publish npm
 # then run this workflow. It refuses a version npm already has, and tags the commit vX.
 # One-time setup on npmjs.com: package bopbop → Settings → Trusted publisher → GitHub Actions,
 # repository alexsorokoletov/bopbop, workflow publish-npm.yml.
+# Then it publishes prototype/server.json to the official MCP Registry as io.github.alexsorokoletov/bopbop
+# (GitHub OIDC, no token; the version is copied from package.json).
 on:
   workflow_dispatch:
     inputs:
@@ -43,3 +45,23 @@ jobs:
           npm publish --access public --tag "$TAG"
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" >/dev/null
           echo "Published bopbop@$VERSION ($TAG), tagged v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Download and verify mcp-publisher
+        env: { MCP_PUBLISHER_VERSION: v1.8.21 }
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$archive"
+          tar xzf "$archive" mcp-publisher && rm -f "$archive" "$archive.sigstore.json"
+      - name: Publish to the MCP Registry
+        run: |
+          node -e 'const fs=require("fs");const v=require("./package.json").version;const s=JSON.parse(fs.readFileSync("server.json"));s.version=v;s.packages[0].version=v;fs.writeFileSync("server.json",JSON.stringify(s,null,2)+"\n")'
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
+          echo "MCP Registry: io.github.alexsorokoletov/bopbop $(node -p "require('./package.json').version")" >> "$GITHUB_STEP_SUMMARY"
