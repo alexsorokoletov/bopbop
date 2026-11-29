@@ -163,6 +163,20 @@ test('a download from an agent tab reports the saved path and size', async () =>
   assert.equal(readFileSync(m[1], 'utf8'), 'name,score\nALD,3.7\n');
 });
 
+test('a blob: download (Bing Webmaster export) is reported', async () => {
+  await c.newTab(`${srv.base}/agent-ux/`);
+  const r = (await c.act([{ click: 'text=Export blob' }], { snapshot: 'none' })).text;
+  const m = /download saved (.+?) \((\d+) bytes\)/.exec(r);
+  assert.ok(m, r);
+  assert.equal(readFileSync(m[1], 'utf8'), 'name,score\nBLB,1\n');
+});
+
+test('a download whose referrer is only the origin (GSC export) is reported', async () => {
+  await c.newTab(`${srv.base}/agent-ux/`);
+  const r = (await c.act([{ click: 'text=Export origin referrer' }], { snapshot: 'none' })).text;
+  assert.match(r, /download saved .+ \(\d+ bytes\)/);
+});
+
 test('a download the user starts while the agent works is not reported to the agent', async () => {
   await c.newTab(`${srv.base}/agent-ux/`);
   await c.act([{ press: 'Tab' }], { snapshot: 'none' }); // agent input just now

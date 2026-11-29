@@ -453,16 +453,27 @@ async function adoptPopup(tab: chrome.tabs.Tab) {
   s.adopt(tab);
 }
 chrome.tabs.onCreated.addListener((tab) => void adoptPopup(tab));
-// A download is an agent's only when it starts right after that agent's input AND comes from one of its tabs
-// (the referrer, or the URL for a file opened directly, is an agent tab's page): the user's downloads stay private.
+// A download is an agent's only when it starts right after that agent's input AND comes from one of its tabs:
+// the user's downloads stay private. "From" = the referrer, the URL of a file opened directly, or the page that
+// made a blob: URL. Sites often send only the origin as referrer (GSC) or none with a blob: URL (Bing), so
+// referrer and blob: match on origin; a plain URL must be the tab's page.
 const downloadOwner = new Map<number, Session>(); // download id -> session
 const pageKey = (url: string | undefined) => (url || '').replace(/#.*/, '');
+const originOf = (url: string | undefined) => {
+  try {
+    const o = new URL(url || '').origin; // blob:https://x/uuid -> https://x
+    return o === 'null' ? '' : o;
+  } catch {
+    return '';
+  }
+};
 async function downloadSession(d: chrome.downloads.DownloadItem) {
   const recent = sessions.filter((x) => Date.now() - x.lastAgentInput < 3000).sort((a, b) => b.lastAgentInput - a.lastAgentInput);
-  const from = new Set([pageKey(d.referrer), pageKey(d.url)].filter(Boolean));
+  const pages = new Set([pageKey(d.referrer), pageKey(d.url)].filter(Boolean));
+  const origins = new Set([originOf(d.referrer), d.url.startsWith('blob:') ? originOf(d.url) : ''].filter(Boolean));
   for (const s of recent) {
     const tabs = await Promise.all([...s.agentTabs].map((id) => chrome.tabs.get(id).catch(() => null)));
-    if (tabs.some((t) => t && from.has(pageKey(t.url)))) return s;
+    if (tabs.some((t) => t && (pages.has(pageKey(t.url)) || origins.has(originOf(t.url))))) return s;
   }
   return undefined;
 }
