@@ -275,6 +275,18 @@ test('a user tab dragged into the agent group is shared with the agent; dragged 
   await swEval(`chrome.tabs.remove(${userTab})`);
 });
 
+test('a tab a page in an agent tab opened is not counted as shared when Chrome groups it', async () => {
+  const agentSid = await c.newTab(`${srv.base}/login-form/?opener`);
+  const agentId = +c.tabs.get(agentSid).targetId;
+  const child = await swEval(
+    `chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?child')}, openerTabId: ${agentId}, active: false }).then((t) => t.id)`,
+  );
+  await swEval(`chrome.tabs.group({ groupId: ${await agentGroup()}, tabIds: [${child}] })`);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.doesNotMatch(await c.listTabs(), /\?child/);
+  await swEval(`chrome.tabs.remove(${child})`);
+});
+
 test('the toolbar button shares the current user tab and takes it back on the next click', async () => {
   const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?button')}, active: false }).then((t) => t.id)`);
   await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));

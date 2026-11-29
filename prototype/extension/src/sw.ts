@@ -575,6 +575,9 @@ function groupChanged(tab: chrome.tabs.Tab) {
     if (s.shared.has(tab.id!) && tab.groupId !== s.groupByWindow.get(tab.windowId)) s.unshare(tab.id!);
     return;
   }
+  // Chrome puts a tab a page opened into its opener's group: that is the page acting, not the user sharing
+  // (pages' tabs go through the popup rules instead).
+  if (tab.openerTabId != null && owner.has(tab.openerTabId)) return;
   sessionOfGroup(tab.groupId)?.share(tab);
 }
 

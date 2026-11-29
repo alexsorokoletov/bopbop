@@ -279,11 +279,18 @@ export class Controller {
       this.#download({ id: guid, state: state === 'completed' ? 'complete' : 'interrupted', bytes: receivedBytes, path: filePath });
     });
     browser.onTabCreated((t: TargetInfo) => {
+      if (t.shared && this.allow && !this.allow(t.url)) {
+        // the allowlist holds for the user's tabs too: give it back (the extension ungroups it, never closes it)
+        this.browser.closeTab(t.targetId).catch(() => {});
+        this.notice = [this.notice, `the user shared a tab outside the allowlist (BBM_ALLOW): ${t.url.slice(0, 100)}; given back`].join('\n').trim();
+        return;
+      }
       const sid = this.#register(t.targetId);
       if (t.shared) {
-        // the user gave us one of their tabs: never closed by us (not even by the allowlist)
+        // the user gave us one of their tabs: we never close it
         this.shared.add(t.targetId);
         this.notice = [this.notice, `the user shared tab ${sid} ${JSON.stringify(t.title.slice(0, 60))} ${t.url.slice(0, 100)}`].filter(Boolean).join('\n');
+        if (this.allow) this.tab(sid).catch(() => {}); // attach now: Fetch interception guards its next navigations
         return;
       }
       // With an allowlist, attach at once so Fetch interception covers the popup's first navigation.
@@ -297,7 +304,7 @@ export class Controller {
       // Attached tabs are guarded by Fetch interception; only unattached ones are closed here.
       const sid = this.byTarget.get(t.targetId);
       const ent = sid && this.tabs.get(sid);
-      if (this.allow && ent && !ent.tab && !this.shared.has(t.targetId) && t.url && !this.allow(t.url) && !t.url.startsWith('chrome-error://'))
+      if (this.allow && ent && !ent.tab && t.url && !this.allow(t.url) && !t.url.startsWith('chrome-error://'))
         this.browser.closeTab(t.targetId).catch(() => {});
     });
     browser.onTabDestroyed((targetId: string) => {
