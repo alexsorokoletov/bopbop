@@ -238,6 +238,18 @@
     return true;
   }
 
+  // visibility:hidden is inherited but a descendant can set visibility:visible again (Fluent UI layers on Bing
+  // Webmaster Tools): walkers skip such an element and its own text, but still look at its child elements.
+  function hiddenByVisibilityOnly(el) {
+    return (
+      !!el.checkVisibility &&
+      el.getAttribute('aria-hidden') !== 'true' &&
+      el.checkVisibility({ opacityProperty: false }) &&
+      !el.checkVisibility({ visibilityProperty: true })
+    );
+  }
+  const elementChildren = (el) => children(el).filter((c) => c.nodeType === 1);
+
   function isBlock(el) {
     const d = getComputedStyle(el).display;
     return !(d === 'inline' || d === 'contents');
@@ -379,7 +391,10 @@
       const el = node;
       if (SKIP_TAGS.has(el.localName)) return;
       const vis = isVisible(el);
-      if (!vis) return;
+      if (!vis) {
+        if (hiddenByVisibilityOnly(el)) for (const c of elementChildren(el)) walk(c, depth);
+        return;
+      }
       if (vis === 'contents') {
         for (const c of children(el)) walk(c, depth);
         return;
@@ -508,7 +523,10 @@
         return;
       }
       if (n.nodeType !== 1 || SKIP_TAGS.has(n.localName)) return;
-      if (!isVisible(n)) return;
+      if (!isVisible(n)) {
+        if (hiddenByVisibilityOnly(n)) for (const c of elementChildren(n)) walk(c);
+        return;
+      }
       let r = role(n);
       if (!r && isClickable(n)) r = 'clickable';
       if (r && INTERACTIVE.has(r)) {
@@ -568,7 +586,11 @@
     const matches = [];
     const walk = (node) => {
       if (node.nodeType === 1) {
-        if (SKIP_TAGS.has(node.localName) || !isVisible(node)) return;
+        if (SKIP_TAGS.has(node.localName)) return;
+        if (!isVisible(node)) {
+          if (hiddenByVisibilityOnly(node)) for (const c of elementChildren(node)) walk(c);
+          return;
+        }
         // Prune with the full text plus descendants' labels and values: the 400-char excerpt misses text
         // late in long containers, and textContent misses aria-label/value/alt/title.
         const label = node.getAttribute('aria-label') || '';
@@ -604,7 +626,11 @@
       partial = [];
     const walk = (node) => {
       if (node.nodeType === 1) {
-        if (SKIP_TAGS.has(node.localName) || !isVisible(node)) return;
+        if (SKIP_TAGS.has(node.localName)) return;
+        if (!isVisible(node)) {
+          if (hiddenByVisibilityOnly(node)) for (const c of elementChildren(node)) walk(c);
+          return;
+        }
         const r = role(node);
         if (r === want) {
           const n = (accName(node, r) || '').toLowerCase();
@@ -813,7 +839,10 @@
       }
       if (n.nodeType !== 1 || SKIP_TAGS.has(n.localName)) return;
       const v = isVisible(n);
-      if (!v) return;
+      if (!v) {
+        if (hiddenByVisibilityOnly(n)) for (const c of elementChildren(n)) walk(c);
+        return;
+      }
       const label = labelOnly(n);
       if (label) {
         line += ` ${label} `;

@@ -63,3 +63,19 @@ test('screenshots are capped in real pixels on a 2x display', async () => {
   }
   assert.ok(w > 0 && w <= 1280, `screenshot is ${w}px wide`);
 });
+
+test('a dialog inside a visibility:hidden layer (Fluent UI, Bing Webmaster) is seen and usable', async () => {
+  await c.navigate(`${srv.base}/fluent-layer/`);
+  const r = await c.act([{ click: 'text=Submit sitemap' }]);
+  assert.match(r.text, /textbox \[e\d+\] placeholder="Enter sitemap to submit/);
+  assert.match(r.text, /button "Submit" \[e\d+\]/);
+  assert.doesNotMatch(r.text, /Layer own text/); // the hidden wrapper's own text stays hidden
+  const done = await c.act([{ type: 'role=textbox', text: 'https://example.com/sitemap.xml' }, { click: 'role=button[name=Submit]' }]);
+  assert.match(done.text, /submitted https:\/\/example\.com\/sitemap\.xml/);
+});
+
+test('children of a visibility:hidden element that do not override it stay hidden', async () => {
+  await c.navigate(`${srv.base}/fluent-layer/`);
+  const s = await c.snapshot({});
+  assert.doesNotMatch(s, /Hidden menu/);
+});

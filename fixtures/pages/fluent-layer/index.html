@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fluent layer dialog</title>
+<!-- Test-only page (no bench task): Fluent UI (Bing Webmaster Tools) puts a modal in a layer whose wrapper is
+     visibility:hidden while the dialog sets visibility:visible again; the app root gets aria-hidden. -->
+<style>
+  body { font: 14px system-ui; }
+  .layer { position: fixed; inset: 0; visibility: hidden; }
+  .dialog { visibility: visible; position: absolute; top: 100px; left: 100px; width: 400px; padding: 16px; background: #fff; border: 1px solid #888; }
+  .menu { visibility: hidden; }
+</style>
+</head>
+<body>
+<div id="app">
+  <h1>Sitemaps</h1>
+  <button id="open">Submit sitemap</button>
+  <p id="status">none</p>
+  <div class="menu"><button>Hidden menu item</button> Hidden menu text</div>
+</div>
+<script>
+  document.getElementById('open').onclick = () => {
+    document.getElementById('app').setAttribute('aria-hidden', 'true');
+    const host = document.createElement('div');
+    host.id = 'fluent-default-layer-host';
+    host.innerHTML = `<div class="layer">Layer own text
+      <div role="alertdialog" aria-modal="true" aria-labelledby="t" class="dialog">
+        <h2 id="t">Submit sitemap</h2>
+        <input placeholder="Enter sitemap to submit (Ex. https://www.example.com/sitemap.xml)">
+        <button id="cancel">Cancel</button> <button id="submit">Submit</button>
+      </div></div>`;
+    document.body.append(host);
+    host.querySelector('#submit').onclick = () => {
+      document.getElementById('status').textContent = 'submitted ' + host.querySelector('input').value;
+      document.getElementById('app').removeAttribute('aria-hidden');
+      host.remove();
+    };
+  };
+</script>
+</body>
+</html>
