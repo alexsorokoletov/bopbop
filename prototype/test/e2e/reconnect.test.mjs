@@ -16,7 +16,7 @@ before(async () => {
   relay = await listenRelay({ port: PORT, token, log: () => {} });
   chromium = await launchWithExtension({ token, port: PORT });
   const { targetInfos } = await chromium.conn.send('Target.getTargets');
-  const sw = targetInfos.find((t) => t.type === 'service_worker');
+  const sw = targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${chromium.extensionId}/`)); // new Chrome runs built-in extension workers too
   const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
   swEval = async (expr) =>
     (await chromium.conn.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, sessionId)).result?.value;
@@ -65,7 +65,7 @@ test('MCP server defaults to extension mode and reconnects after a drop', async 
     tok = randomBytes(16).toString('hex');
   const ext = await launchWithExtension({ token: tok, port });
   const { targetInfos } = await ext.conn.send('Target.getTargets');
-  const sw = targetInfos.find((t) => t.type === 'service_worker');
+  const sw = targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${ext.extensionId}/`)); // new Chrome runs built-in extension workers too
   const { sessionId } = await ext.conn.send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
   const swRun = (e) => ext.conn.send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true }, sessionId);
   const client = new Client({ name: 'test', version: '0' });

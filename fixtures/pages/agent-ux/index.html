@@ -22,6 +22,9 @@
   <div role="tablist" id="tabs"><button role="tab">Releases</button> <button role="tab">Overview</button> <button role="tab">Releases archive</button></div>
   <h2>Releases</h2>
   <a href="report.csv" download>Export CSV</a>
+  <!-- export styles of real sites: Bing makes a blob: URL (no referrer), GSC sends only the origin as referrer -->
+  <button id="export-blob">Export blob</button>
+  <a href="report.csv?origin-referrer" download referrerpolicy="origin">Export origin referrer</a>
   <p id="rating"><span role="img" aria-label="Rated 3.7 stars out of five stars"><svg width="40" height="8"></svg></span> 441 reviews <button aria-label="Share"></button></p>
   <div class="tiles" id="tiles">
     <div class="tile">ALD</div>
@@ -40,6 +43,13 @@
   for (const t of document.querySelectorAll('[role=tab]')) t.onclick = () => { document.getElementById('status').textContent = 'tab ' + t.textContent; };
   if (location.hash === '#signin') sessionStorage.setItem('auth', 'token-123');
   document.getElementById('auth').textContent = sessionStorage.getItem('auth') ? 'signed in' : 'signed out';
+  document.getElementById('export-blob').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['name,score\nBLB,1\n'], { type: 'text/csv' }));
+    a.download = 'blob-report.csv';
+    a.referrerPolicy = 'no-referrer'; // as Bing: the download has no referrer
+    a.click();
+  };
   for (let i = 0; i < 5; i++) console.error('HMR socket failed');
   console.warn('once');
 </script>

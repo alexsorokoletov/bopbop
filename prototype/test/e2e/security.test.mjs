@@ -23,8 +23,11 @@ test('navigate tool refuses other origins', async () => {
 });
 
 test('cross-origin iframe document is blocked in the browser', async () => {
+  const t0 = Date.now();
   const s = await c.navigate(`${srv.base}/iframe-cross-origin/`);
   assert.doesNotMatch(s, /Coupon code/);
+  // a blocked frame (an error page) gets no script world: Chrome 158+ never answers for it, so no wait on it
+  assert.ok(Date.now() - t0 < 1500, `navigate took ${Date.now() - t0} ms`);
 });
 
 test('page-initiated navigation to another origin is blocked', async () => {

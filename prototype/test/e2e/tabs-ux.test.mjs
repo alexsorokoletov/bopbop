@@ -18,7 +18,7 @@ before(async () => {
   chromium = await launchWithExtension({ token, port: PORT });
   browser = await relay;
   const { targetInfos } = await chromium.conn.send('Target.getTargets');
-  const sw = targetInfos.find((t) => t.type === 'service_worker');
+  const sw = targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${chromium.extensionId}/`)); // new Chrome runs built-in extension workers too
   const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
   swEval = async (expr) =>
     (await chromium.conn.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, sessionId)).result?.value;
@@ -163,6 +163,20 @@ test('a download from an agent tab reports the saved path and size', async () =>
   assert.equal(readFileSync(m[1], 'utf8'), 'name,score\nALD,3.7\n');
 });
 
+test('a blob: download (Bing Webmaster export) is reported', async () => {
+  await c.newTab(`${srv.base}/agent-ux/`);
+  const r = (await c.act([{ click: 'text=Export blob' }], { snapshot: 'none' })).text;
+  const m = /download saved (.+?) \((\d+) bytes\)/.exec(r);
+  assert.ok(m, r);
+  assert.equal(readFileSync(m[1], 'utf8'), 'name,score\nBLB,1\n');
+});
+
+test('a download whose referrer is only the origin (GSC export) is reported', async () => {
+  await c.newTab(`${srv.base}/agent-ux/`);
+  const r = (await c.act([{ click: 'text=Export origin referrer' }], { snapshot: 'none' })).text;
+  assert.match(r, /download saved .+ \(\d+ bytes\)/);
+});
+
 test('a download the user starts while the agent works is not reported to the agent', async () => {
   await c.newTab(`${srv.base}/agent-ux/`);
   await c.act([{ press: 'Tab' }], { snapshot: 'none' }); // agent input just now
@@ -173,4 +187,55 @@ test('a download the user starts while the agent works is not reported to the ag
     [...c.downloads.values()].filter((d) => /\?user/.test(d.url || '')),
     [],
   );
+});
+
+test('a download from a user tab on the same site, right after agent input, is not reported', async () => {
+  const userUrl = `${srv.base}/agent-ux/?user-tab`;
+  await swEval(`chrome.tabs.create({ url: ${JSON.stringify(userUrl)}, active: false }).then((t) => t.id)`);
+  await new Promise((r) => setTimeout(r, 800));
+  const { targetInfos } = await chromium.conn.send('Target.getTargets');
+  const t = targetInfos.find((x) => x.type === 'page' && x.url === userUrl);
+  const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+  await c.newTab(`${srv.base}/agent-ux/`);
+  await c.act([{ press: 'Tab' }], { snapshot: 'none' }); // agent input just now, in its own tab on the same origin
+  const before = new Set(c.downloads.keys());
+  // the user exports from their own tab: blob: URL, no referrer (as Bing does)
+  await chromium.conn.send('Runtime.evaluate', { expression: `document.getElementById('export-blob').click()`, userGesture: true }, sessionId);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.deepEqual(
+    [...c.downloads.keys()].filter((id) => !before.has(id)),
+    [],
+  );
+});
+
+test('a download the user starts in an idle agent tab is not reported', async () => {
+  const url = `${srv.base}/agent-ux/?idle-agent-tab`;
+  await c.newTab(url);
+  await new Promise((r) => setTimeout(r, 10_500)); // no agent input for longer than the window
+  const { targetInfos } = await chromium.conn.send('Target.getTargets');
+  const t = targetInfos.find((x) => x.type === 'page' && x.url === url);
+  const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+  const before = new Set(c.downloads.keys());
+  // the user clicks Export in the agent's tab
+  await chromium.conn.send('Runtime.evaluate', { expression: `document.getElementById('export-blob').click()`, userGesture: true }, sessionId);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.deepEqual(
+    [...c.downloads.keys()].filter((id) => !before.has(id)),
+    [],
+  );
+});
+
+test('close all closes only agent tabs: the user tab stays open', async () => {
+  const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/login-form/?user')}, active: false }).then((t) => t.id)`);
+  await c.newTab(`${srv.base}/login-form/?one`);
+  await c.newTab(`${srv.base}/login-form/?two`);
+  await c.closeOthers();
+  assert.equal(c.tabs.size, 1);
+  assert.equal(await swEval(`chrome.tabs.get(${userTab}).then((t) => t.id, () => null)`), userTab);
+  assert.equal((await c.listTabs()).split('\n').length, 1);
+});
+
+test('fetch through the relay sends the page origin', async () => {
+  await c.navigate(`${srv.base}/agent-ux/`);
+  assert.match(await c.fetch({ url: '/listing-cards/', selector: 'li.card', fields: { id: '@data-id' } }), /"rows":\[\{"id":"101"\}/);
 });

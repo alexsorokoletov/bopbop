@@ -46,6 +46,7 @@ test('tool list is small', async () => {
     'emulate',
     'eval',
     'extract',
+    'fetch',
     'navigate',
     'network',
     'perf',
@@ -66,6 +67,22 @@ test('tool schemas are portable (no unions/tuples: Codex/OpenAI drop such tools)
     const s = JSON.stringify(t.inputSchema);
     assert.doesNotMatch(s, /"(anyOf|oneOf|allOf|prefixItems)"|"items":\[/, `${t.name} schema is not portable`);
   }
+});
+
+test('eval output is cut at maxChars (default 20000) with a note', async () => {
+  await call('navigate', { url: `${srv.base}/login-form/`, snapshot: 'none' });
+  const out = await call('eval', { expression: "'x'.repeat(30000)" });
+  assert.ok(out.endsWith('\n… (10000 more chars; use maxChars)'), out.slice(-80));
+  const small = await call('eval', { expression: "'y'.repeat(500)", maxChars: 100 });
+  assert.equal(small, 'y'.repeat(100) + '\n… (400 more chars; use maxChars)');
+});
+
+test('tabs close all=true keeps only the current tab', async () => {
+  await call('tabs', { action: 'new', url: `${srv.base}/login-form/` });
+  await call('tabs', { action: 'new', url: `${srv.base}/listing-cards/` });
+  const out = await call('tabs', { action: 'close', all: true });
+  assert.match(out, /^closed \d+ tabs?\n\*t\d+ .*listing-cards/);
+  assert.equal(out.trim().split('\n').length, 2, out);
 });
 
 test('login via MCP tools', async () => {

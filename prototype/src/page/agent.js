@@ -238,6 +238,18 @@
     return true;
   }
 
+  // visibility:hidden is inherited but a descendant can set visibility:visible again (Fluent UI layers on Bing
+  // Webmaster Tools): walkers skip such an element and its own text, but still look at its child elements.
+  function hiddenByVisibilityOnly(el) {
+    return (
+      !!el.checkVisibility &&
+      el.getAttribute('aria-hidden') !== 'true' &&
+      el.checkVisibility({ opacityProperty: false }) &&
+      !el.checkVisibility({ visibilityProperty: true })
+    );
+  }
+  const elementChildren = (el) => children(el).filter((c) => c.nodeType === 1);
+
   function isBlock(el) {
     const d = getComputedStyle(el).display;
     return !(d === 'inline' || d === 'contents');
@@ -379,7 +391,10 @@
       const el = node;
       if (SKIP_TAGS.has(el.localName)) return;
       const vis = isVisible(el);
-      if (!vis) return;
+      if (!vis) {
+        if (hiddenByVisibilityOnly(el)) for (const c of elementChildren(el)) walk(c, depth);
+        return;
+      }
       if (vis === 'contents') {
         for (const c of children(el)) walk(c, depth);
         return;
@@ -508,7 +523,10 @@
         return;
       }
       if (n.nodeType !== 1 || SKIP_TAGS.has(n.localName)) return;
-      if (!isVisible(n)) return;
+      if (!isVisible(n)) {
+        if (hiddenByVisibilityOnly(n)) for (const c of elementChildren(n)) walk(c);
+        return;
+      }
       let r = role(n);
       if (!r && isClickable(n)) r = 'clickable';
       if (r && INTERACTIVE.has(r)) {
@@ -560,7 +578,7 @@
   // "text=Account": the smallest visible element under root whose text contains the string; prefers interactive ones.
   // count = matches that do not contain another match (so a label and its wrapper count once).
   function findText(needle, root = document.body || document) {
-    const want = needle.toLowerCase();
+    const want = norm(needle).toLowerCase();
     const v = JSON.stringify(needle);
     const labelSel = ['aria-label', 'value', 'alt', 'title', 'placeholder'].map((a) => `[${a}*=${v} i]`).join(',');
     let best = null,
@@ -568,11 +586,16 @@
     const matches = [];
     const walk = (node) => {
       if (node.nodeType === 1) {
-        if (SKIP_TAGS.has(node.localName) || !isVisible(node)) return;
+        if (SKIP_TAGS.has(node.localName)) return;
+        if (!isVisible(node)) {
+          if (hiddenByVisibilityOnly(node)) for (const c of elementChildren(node)) walk(c);
+          return;
+        }
         // Prune with the full text plus descendants' labels and values: the 400-char excerpt misses text
         // late in long containers, and textContent misses aria-label/value/alt/title.
         const label = node.getAttribute('aria-label') || '';
-        if (!((node.textContent || '') + ' ' + label).toLowerCase().includes(want) && !node.querySelector(labelSel)) return; // children cannot match either
+        // &nbsp; counts as a space, as in textOf ("601&nbsp;comments" on HN)
+        if (!((node.textContent || '') + ' ' + label).replace(/\s+/g, ' ').toLowerCase().includes(want) && !node.querySelector(labelSel)) return; // children cannot match either
         const t = (textOf(node, 400) || label).toLowerCase();
         if (t.includes(want)) {
           matches.push(node);
@@ -603,7 +626,11 @@
       partial = [];
     const walk = (node) => {
       if (node.nodeType === 1) {
-        if (SKIP_TAGS.has(node.localName) || !isVisible(node)) return;
+        if (SKIP_TAGS.has(node.localName)) return;
+        if (!isVisible(node)) {
+          if (hiddenByVisibilityOnly(node)) for (const c of elementChildren(node)) walk(c);
+          return;
+        }
         const r = role(node);
         if (r === want) {
           const n = (accName(node, r) || '').toLowerCase();
@@ -812,7 +839,10 @@
       }
       if (n.nodeType !== 1 || SKIP_TAGS.has(n.localName)) return;
       const v = isVisible(n);
-      if (!v) return;
+      if (!v) {
+        if (hiddenByVisibilityOnly(n)) for (const c of elementChildren(n)) walk(c);
+        return;
+      }
       const label = labelOnly(n);
       if (label) {
         line += ` ${label} `;
@@ -1158,6 +1188,7 @@
   function extract(opts = {}) {
     const root = opts.ref ? el(opts.ref) : document.body;
     const maxRows = opts.maxRows || 200;
+    if (opts.selector) return JSON.stringify({ url: location.href, ...pick(root, opts.selector, opts.fields, maxRows) });
     const blocks = [];
     const usable = (n) => isVisible(n) && (opts.ref || !inChrome(n, root));
     for (const t of root.querySelectorAll('table')) {
@@ -1186,6 +1217,97 @@
       if (Object.keys(fields).length) blocks.push({ kind: 'fields', fields });
     }
     return JSON.stringify({ url: location.href, blocks });
+  }
+
+  const squash = (t) => (t || '').replace(/\s+/g, ' ').trim();
+  const URL_ATTRS = /^(href|src|action|poster)$/;
+
+  /** One field of an item. spec: "css" = text of the first match, "css@attr" or "@attr" = attribute (links made
+   *  absolute), "re:pattern" = first match in the item text (group 1 if there is one), "", "." or ":scope" = the item. */
+  function field(n, spec, base) {
+    if (!spec || spec === ':scope' || spec === '.') return squash(n.innerText);
+    if (spec.startsWith('re:')) {
+      const m = squash(n.innerText).match(new RegExp(spec.slice(3)));
+      return m ? (m[1] ?? m[0]) : null;
+    }
+    const at = spec.lastIndexOf('@');
+    const hasAttr = at >= 0 && /^[\w:-]+$/.test(spec.slice(at + 1));
+    const sel = (hasAttr ? spec.slice(0, at) : spec).trim();
+    const t = sel && sel !== ':scope' && sel !== '.' ? n.querySelector(sel) : n;
+    if (!t) return null;
+    if (!hasAttr) return squash(t.innerText);
+    const attr = spec.slice(at + 1);
+    const v = t.getAttribute(attr);
+    if (v == null || !URL_ATTRS.test(attr)) return v;
+    try {
+      return new URL(v, base).href;
+    } catch {
+      return v;
+    }
+  }
+
+  /** Repeated items (cards, list rows) as JSON rows: one row per visible match of selector, one key per field. */
+  function pick(root, selector, fields, maxRows = 200, visible = isVisible, base = document.baseURI) {
+    let items;
+    try {
+      items = [...root.querySelectorAll(selector)];
+    } catch {
+      throw new Error(`invalid selector ${selector}`);
+    }
+    if (!items.length) throw new Error(`no element matches ${selector}`);
+    items = items.filter((n) => visible(n));
+    const spec = fields && Object.keys(fields).length ? fields : { text: '' };
+    const rows = items.slice(0, maxRows).map((n) => Object.fromEntries(Object.entries(spec).map(([k, f]) => [k, field(n, f, base)])));
+    return { selector, total: items.length, rows };
+  }
+
+  /** A request from this frame, so it has the page's origin and cookies. HTML comes back as text, or as rows
+   *  with selector (+ fields). A network or CORS failure returns { error } for the server to explain. */
+  /** @param {{ url: string, method?: string, headers?: Record<string, string>, body?: string, selector?: string, fields?: Record<string, string>, maxRows?: number, noRedirect?: boolean, timeoutMs?: number }} opts */
+  // noRedirect: under an allowlist or guard a redirect could reach a URL the policy blocks; do not follow it.
+  // timeoutMs covers the headers and the whole body (a stream or a stuck server would wait forever).
+  async function fetchUrl({ url, method = 'GET', headers, body, selector, fields, maxRows, noRedirect, timeoutMs = 30000 }) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), timeoutMs);
+    /** @type {RequestInit} */
+    const init = { method, headers, credentials: 'include', signal: abort.signal, redirect: noRedirect ? 'manual' : 'follow' };
+    if (body != null) init.body = body;
+    let res, raw;
+    try {
+      res = await fetch(url, init);
+      if (res.type === 'opaqueredirect') return JSON.stringify({ redirected: true });
+      raw = await res.text();
+    } catch (e) {
+      return JSON.stringify(abort.signal.aborted ? { timeout: timeoutMs } : { error: String(e?.message || e) });
+    } finally {
+      clearTimeout(timer);
+    }
+    const type = (res.headers.get('content-type') || '').split(';')[0].trim();
+    let out = raw;
+    if (selector || /html/.test(type)) {
+      const doc = new DOMParser().parseFromString(raw, 'text/html');
+      if (selector) {
+        try {
+          // links resolve as the fetched page would resolve them: against its <base href>, if any
+          const baseHref = doc.querySelector('base[href]')?.getAttribute('href');
+          const base = baseHref ? new URL(baseHref, res.url).href : res.url;
+          out = JSON.stringify(pick(doc, selector, fields, maxRows, (n) => !n.closest('[hidden],template'), base));
+        } catch (e) {
+          return JSON.stringify({ status: res.status, type, url: res.url, pickError: e.message });
+        }
+      } else {
+        for (const n of doc.querySelectorAll('script,style,noscript,template,svg')) n.remove();
+        out = (doc.body?.textContent || '')
+          .replace(/[ \t]+/g, ' ')
+          .replace(/\s*\n\s*/g, '\n')
+          .trim();
+      }
+    } else if (/json/.test(type)) {
+      try {
+        out = JSON.stringify(JSON.parse(raw));
+      } catch {}
+    }
+    return JSON.stringify({ status: res.status, type, url: res.url, body: out });
   }
 
   /** Main content as Markdown: headings, paragraphs, lists, tables, links; page chrome left out. */
@@ -1380,6 +1502,7 @@
     perf,
     effect,
     extract,
+    fetchUrl,
     markdown,
     shield,
     guard,

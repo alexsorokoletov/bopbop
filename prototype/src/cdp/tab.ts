@@ -111,6 +111,21 @@ const foreignFrame = (url: string | undefined) => url === ':' || (url || '').sta
 const RING = 300;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// Chrome (158+) never answers Page.createIsolatedWorld for a frame whose navigation was blocked
+// (ERR_BLOCKED_BY_CLIENT): without a deadline one such frame stalls the whole tab forever.
+const WORLD_TIMEOUT_MS = 3000;
+async function isolatedWorld(session: CDPSession, frameId: string): Promise<Json> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`frame ${frameId} did not answer (no script world in ${WORLD_TIMEOUT_MS} ms)`)), WORLD_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([session.send('Page.createIsolatedWorld', { frameId, worldName: WORLD }), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class Tab {
   allow: Allow;
   deny: Deny | null;
@@ -354,6 +369,10 @@ export class Tab {
       s.send('Page.addScriptToEvaluateOnNewDocument', { source: this.agentSrc, worldName: WORLD }),
       s.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }).catch(() => {}),
     ]);
+    // A new child target waits paused until we resume it. Resume before creating script worlds: Chrome 158+
+    // answers Page.createIsolatedWorld only after the frame's navigation commits, and a blocked one never does.
+    // Documents that load later get the agent from addScriptToEvaluateOnNewDocument above.
+    if (!isRoot) s.send('Runtime.runIfWaitingForDebugger').catch(() => {});
     // Install the agent into the frames that already exist.
     const { frameTree } = await s.send('Page.getFrameTree');
     const visit = async (node: Json, parentId: string | null | undefined): Promise<void> => {
@@ -365,15 +384,18 @@ export class Tab {
       f.url = node.frame.url;
       if (parentId) f.parentId = parentId;
       if (!parentId && isRoot) this.#setMain(node.frame.id);
-      try {
-        const { executionContextId } = await s.send('Page.createIsolatedWorld', { frameId: node.frame.id, worldName: WORLD });
-        await s.send('Runtime.evaluate', { expression: this.agentSrc, contextId: executionContextId });
-        f.ctx = f.ctx || executionContextId;
-      } catch {}
+      // a frame whose navigation failed or was blocked shows Chrome's error page: nothing to read or click
+      const errorPage = node.frame.unreachableUrl || String(node.frame.url).startsWith('chrome-error:');
+      if (!errorPage) {
+        try {
+          const { executionContextId } = await isolatedWorld(s, node.frame.id);
+          await s.send('Runtime.evaluate', { expression: this.agentSrc, contextId: executionContextId });
+          f.ctx = f.ctx || executionContextId;
+        } catch {}
+      }
       for (const c of node.childFrames || []) await visit(c, node.frame.id);
     };
     await visit(frameTree, isRoot ? null : undefined);
-    if (!isRoot) s.send('Runtime.runIfWaitingForDebugger').catch(() => {});
   }
 
   // The main frame owns the empty ref prefix (e12, not f1e12). Another frame's context can be reported
@@ -451,7 +473,7 @@ export class Tab {
       if (f.ctx) return f;
       if (Date.now() - t0 > timeout) {
         // last resort: create the world now
-        const { executionContextId } = await f.session.send('Page.createIsolatedWorld', { frameId: fid, worldName: WORLD });
+        const { executionContextId } = await isolatedWorld(f.session, fid);
         await f.session.send('Runtime.evaluate', { expression: this.agentSrc, contextId: executionContextId });
         f.ctx = executionContextId;
         return f;
@@ -463,7 +485,8 @@ export class Tab {
     }
   }
 
-  async call(fid: string, fn: string, args: Json[] = [], { byValue = true } = {}): Promise<Json> {
+  /** retry=false: the call must not run twice (a request that changes data); a context reset fails instead. */
+  async call(fid: string, fn: string, args: Json[] = [], { byValue = true, retry = true } = {}): Promise<Json> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const f = await this.#ctx(fid);
       try {
@@ -484,7 +507,10 @@ export class Tab {
         }
         return byValue ? res.result.value : res.result;
       } catch (e: any) {
-        if (/Cannot find context|Execution context was destroyed|Inspected target navigated/.test(e.message) && attempt < 2) {
+        const reset = /Cannot find context|Execution context was destroyed|Inspected target navigated/.test(e.message);
+        if (reset && !retry)
+          throw new Error(`the page changed while ${fn} ran: it may or may not have taken effect; check before you run it again`, { cause: e });
+        if (reset && attempt < 2) {
           f.ctx = null;
           await sleep(100);
           continue;

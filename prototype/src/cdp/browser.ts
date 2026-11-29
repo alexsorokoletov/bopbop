@@ -111,6 +111,9 @@ function findChromium() {
       for (const rel of [
         'chrome-mac/Chromium.app/Contents/MacOS/Chromium',
         'chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium',
+        // newer Playwright ships Chrome for Testing
+        'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+        'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
         'chrome-linux64/chrome',
         'chrome-linux/chrome',
         'chrome-win64/chrome.exe',

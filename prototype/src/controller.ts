@@ -7,7 +7,7 @@ import { sep, join, basename } from 'node:path';
 import { Tab, type Allow, type Deny, type Snapshot, type SnapshotOpts, type WaitOpts, type ScreenshotOpts } from './cdp/tab.ts';
 import type { CDPBrowser, TargetInfo } from './cdp/browser.ts';
 import type { Json } from './cdp/connection.ts';
-import { diffLines } from './format.ts';
+import { capText, diffLines } from './format.ts';
 import { checkColor, checkLabel, defaultLabel, type GroupColor } from './label.ts';
 import { DEFAULT_PORT, SLOTS } from './relay.ts';
 import { DEVICES, NETWORKS } from './emulation.ts';
@@ -515,6 +515,20 @@ export class Controller {
     }
   }
 
+  /** Closes every tab of this session except the current one; returns how many it closed. */
+  async closeOthers() {
+    await this.listTabs(); // registers tabs that pages opened
+    const closed = new Set<string>();
+    for (const [sid, ent] of this.tabs) {
+      if (sid === this.current) continue;
+      await this.closeTab(sid);
+      closed.add(ent.targetId);
+    }
+    // Chrome reports the closed targets a moment later: until then a tab list would show them again.
+    for (let i = 0; i < 40 && this.browser.listTabs().some((t) => closed.has(t.targetId)); i++) await new Promise((r) => setTimeout(r, 50));
+    return closed.size;
+  }
+
   // ---- snapshot ----
   async snapshot(opts: SnapOpts = {}) {
     const tab = await this.tab(opts.tab);
@@ -814,16 +828,20 @@ export class Controller {
 
   // ---- other tools ----
   async navigate(url: string, sid?: string, opts: { snapshot?: string } = {}) {
+    const state = { loaded: false };
     try {
-      return await this.#navigate(url, sid, opts);
+      return await this.#navigate(url, sid, opts, state);
     } catch (e) {
       if (!isDetached(e)) throw e;
-      await this.reattach(await this.tab(sid));
+      const tab = await this.reattach(await this.tab(sid));
+      // The page loaded, then Chrome dropped the debugger (another extension added its frame): show the page
+      // instead of loading it again, which would bring the frame back.
+      if (state.loaded) return this.#loaded(tab, opts.snapshot);
       return this.#navigate(url, sid, opts);
     }
   }
 
-  async #navigate(url: string, sid?: string, { snapshot: mode = 'full' }: { snapshot?: string } = {}) {
+  async #navigate(url: string, sid?: string, { snapshot: mode = 'full' }: { snapshot?: string } = {}, state = { loaded: false }) {
     const history = ['back', 'forward', 'reload'].includes(url);
     if (!history) this.checkAllowed(url);
     if (!history && sid == null && this.current == null) await this.newTab();
@@ -832,6 +850,11 @@ export class Controller {
     if (process.env.BBM_TRACE) console.error(`[tab] ${Date.now() - tt}ms ${this.current}`);
     tab.events = [];
     await tab.navigate(url);
+    state.loaded = true;
+    return this.#loaded(tab, mode);
+  }
+
+  async #loaded(tab: Tab, mode = 'full') {
     const snapMode = mode === 'interactive' ? 'interactive' : undefined;
     const snap = await tab.snapshot({ mode: snapMode });
     tab.lastSnapshot = { lines: snap.lines, url: snap.url, mode: snapMode };
@@ -848,11 +871,56 @@ export class Controller {
     return `ok (${r.ms}ms)` + (opts.snapshot ? '\n' + (await this.#afterSnapshot(tab, 'diff')) : '');
   }
 
-  async extract(opts: TabArg & { ref?: string; maxRows?: number } = {}) {
+  async extract(opts: TabArg & { ref?: string; maxRows?: number; selector?: string; fields?: Record<string, string> } = {}) {
     const tab = await this.tab(opts.tab);
     opts = await this.#refOpt(tab, opts);
     const fid = opts.ref ? tab.frameForRef(opts.ref) : tab.mainId;
-    return tab.call(fid, 'extract', [{ ref: opts.ref, maxRows: opts.maxRows }]);
+    return tab.call(fid, 'extract', [{ ref: opts.ref, maxRows: opts.maxRows, selector: opts.selector, fields: opts.fields }]);
+  }
+
+  /** A request from the tab, with its origin and cookies: "status type url", then the body (HTML as text, or rows
+   *  with selector). A failed cross-origin request says which tab to fetch from instead. */
+  async fetch(
+    opts: TabArg & {
+      url: string;
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+      selector?: string;
+      fields?: Record<string, string>;
+      maxRows?: number;
+      maxChars?: number;
+      timeout?: number;
+    },
+  ) {
+    const tab = await this.tab(opts.tab);
+    const page = await tab.evaluate('location.href');
+    const url = new URL(opts.url, page).href;
+    this.checkAllowed(url);
+    const method = (opts.method || 'GET').toUpperCase();
+    if (this.deny && method !== 'GET' && method !== 'HEAD') throw new Error(`blocked_by_policy: ${method} requests (BBM_GUARD); use act`);
+    const { headers, body, selector, fields, maxRows } = opts;
+    const timeoutMs = opts.timeout ?? 30000;
+    const noRedirect = !!(this.allow || this.deny);
+    // A request that changes data must not run twice: no retry when the page or the debugger link resets.
+    const once = method !== 'GET' && method !== 'HEAD';
+    const r = JSON.parse(
+      await tab.call(tab.mainId, 'fetchUrl', [{ url, method, headers, body, selector, fields, maxRows, noRedirect, timeoutMs }], { retry: !once }),
+    );
+    if (r.redirected) throw new Error(`fetch ${url} answered with a redirect, not followed under BBM_ALLOW/BBM_GUARD; navigate to it instead`);
+    if (r.timeout) throw new Error(`fetch ${url} timed out after ${r.timeout} ms`);
+    if (r.error) {
+      const from = new URL(page).origin;
+      const to = new URL(url).origin;
+      if (from === 'null') throw new Error(`the tab shows ${page}: navigate it to the site first, then fetch (${r.error})`);
+      if (from !== to)
+        throw new Error(
+          `cross-origin fetch from ${from} to ${to} failed (the site does not allow it, or the network failed): fetch from a tab on that site (tabs action=new url=${to}/)`,
+        );
+      throw new Error(`fetch ${url} failed: ${r.error}`);
+    }
+    if (r.pickError) throw new Error(`${r.pickError} in ${r.url} (status ${r.status})`);
+    return `${r.status} ${r.type || 'unknown type'} ${r.url}\n${capText(r.body, opts.maxChars || 20000)}`;
   }
 
   async text(opts: TabArg & { ref?: string; format?: string; maxChars?: number; offset?: number }) {
