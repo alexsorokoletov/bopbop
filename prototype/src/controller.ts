@@ -926,6 +926,7 @@ export class Controller {
       fields?: Record<string, string>;
       maxRows?: number;
       maxChars?: number;
+      timeout?: number;
     },
   ) {
     const tab = await this.tab(opts.tab);
@@ -935,7 +936,15 @@ export class Controller {
     const method = (opts.method || 'GET').toUpperCase();
     if (this.deny && method !== 'GET' && method !== 'HEAD') throw new Error(`blocked_by_policy: ${method} requests (BBM_GUARD); use act`);
     const { headers, body, selector, fields, maxRows } = opts;
-    const r = JSON.parse(await tab.call(tab.mainId, 'fetchUrl', [{ url, method, headers, body, selector, fields, maxRows }]));
+    const timeoutMs = opts.timeout ?? 30000;
+    const noRedirect = !!(this.allow || this.deny);
+    // A request that changes data must not run twice: no retry when the page or the debugger link resets.
+    const once = method !== 'GET' && method !== 'HEAD';
+    const r = JSON.parse(
+      await tab.call(tab.mainId, 'fetchUrl', [{ url, method, headers, body, selector, fields, maxRows, noRedirect, timeoutMs }], { retry: !once }),
+    );
+    if (r.redirected) throw new Error(`fetch ${url} answered with a redirect, not followed under BBM_ALLOW/BBM_GUARD; navigate to it instead`);
+    if (r.timeout) throw new Error(`fetch ${url} timed out after ${r.timeout} ms`);
     if (r.error) {
       const from = new URL(page).origin;
       const to = new URL(url).origin;

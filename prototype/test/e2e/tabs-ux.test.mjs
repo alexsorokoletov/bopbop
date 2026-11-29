@@ -208,6 +208,23 @@ test('a download from a user tab on the same site, right after agent input, is n
   );
 });
 
+test('a download the user starts in an idle agent tab is not reported', async () => {
+  const url = `${srv.base}/agent-ux/?idle-agent-tab`;
+  await c.newTab(url);
+  await new Promise((r) => setTimeout(r, 10_500)); // no agent input for longer than the window
+  const { targetInfos } = await chromium.conn.send('Target.getTargets');
+  const t = targetInfos.find((x) => x.type === 'page' && x.url === url);
+  const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+  const before = new Set(c.downloads.keys());
+  // the user clicks Export in the agent's tab
+  await chromium.conn.send('Runtime.evaluate', { expression: `document.getElementById('export-blob').click()`, userGesture: true }, sessionId);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.deepEqual(
+    [...c.downloads.keys()].filter((id) => !before.has(id)),
+    [],
+  );
+});
+
 test('close all closes only agent tabs: the user tab stays open', async () => {
   const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/login-form/?user')}, active: false }).then((t) => t.id)`);
   await c.newTab(`${srv.base}/login-form/?one`);

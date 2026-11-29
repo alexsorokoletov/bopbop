@@ -133,6 +133,12 @@ export async function pairingCheck({
   }
 }
 
+/** The ports the server would use: BBM_RELAY_PORT pins one, else the default slots. */
+export function pairingRange(env: Record<string, string | undefined> = process.env): { basePort: number; slots: number } {
+  const pinned = Number(env.BBM_RELAY_PORT);
+  return pinned > 0 ? { basePort: pinned, slots: 1 } : { basePort: DEFAULT_PORT, slots: SLOTS };
+}
+
 /** Prints the report; returns the exit code (1 when a check failed). */
 export async function runDoctor(write: (s: string) => void = (s) => process.stdout.write(s + '\n')): Promise<number> {
   write(`bopbop doctor ${packageVersion()}\n`);
@@ -140,7 +146,7 @@ export async function runDoctor(write: (s: string) => void = (s) => process.stdo
   const ext = extensionReport(findExtensions());
   for (const l of ext.lines) write(`  ${l}`);
   write('\nPairing (waiting up to 15 s for the extension)');
-  const pair = await pairingCheck({ token: process.env.BBM_RELAY_TOKEN });
+  const pair = await pairingCheck({ token: process.env.BBM_RELAY_TOKEN, ...pairingRange() });
   for (const l of pair.lines) write(`  ${l}`);
   const ok = ext.ok && pair.ok;
   write(ok ? '\nAll good.' : '\nFix the ✖ lines above, then run npx bopbop doctor again.');

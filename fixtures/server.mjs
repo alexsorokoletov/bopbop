@@ -210,6 +210,13 @@ async function handleApi(req, res, url, store, opts) {
     return send(res, 200, { ok: true });
   }
   if (p === '/api/health') return send(res, 200, { ok: true });
+  // fetch tests: a redirect to any URL, and a response that never ends
+  if (p === '/api/redirect') return send(res, 302, '', { location: q.get('to') || '/api/health' });
+  if (p === '/api/stall') {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.write('partial');
+    return; // never ends
+  }
   if (p === '/api/slow' && req.method === 'GET') {
     // network tests: a known wait and a session cookie whose value must never leak in full
     await new Promise((r) => setTimeout(r, Math.min(+(q.get('ms') || 300), 5000)));
