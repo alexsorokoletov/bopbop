@@ -50,3 +50,9 @@ test('an upload aimed at the label "Paste, drop, or click to add files" goes to 
   const r = await c.act([{ upload: 'text=Paste, drop, or click to add files', files: [file] }]);
   assert.match(r.text, /picked notes\.txt:text\/plain:13:hello upload/);
 });
+
+test('css= still prefers a visible element over a hidden file input (click/type are not redirected)', async () => {
+  await c.navigate(`${srv.base}/drop-zone/`);
+  await c.act([{ type: 'css=input', text: 'hello' }]);
+  assert.equal(await c.evaluate({ expression: 'document.getElementById("title").value' }), 'hello');
+});

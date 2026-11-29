@@ -670,8 +670,10 @@
         found = r.el;
         count = 1;
       } else if (part.startsWith('css=')) {
-        // file inputs are often hidden (GitHub's comment box): an upload may still target one
-        const all = [...scope.querySelectorAll(part.slice(4))].filter((e) => isVisible(e) || isFileInput(e));
+        // visible matches first; when none, a hidden file input (GitHub's comment box hides it) for an upload
+        const matched = [...scope.querySelectorAll(part.slice(4))];
+        const visible = matched.filter(isVisible);
+        const all = visible.length ? visible : matched.filter(isFileInput);
         found = all[0] || null;
         count = all.length;
       } else if (part.startsWith('text=')) {
