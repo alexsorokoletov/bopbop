@@ -1,6 +1,6 @@
 {
   "name": "bopbop",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Give any AI agent your real Chrome: small text snapshots, its own tab group, few tokens. MCP server.",
   "keywords": [
     "agent",
@@ -63,5 +63,6 @@
   },
   "engines": {
     "node": ">=24"
-  }
+  },
+  "mcpName": "io.github.alexsorokoletov/bopbop"
 }
