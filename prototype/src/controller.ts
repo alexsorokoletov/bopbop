@@ -8,7 +8,7 @@ import { Tab, type Allow, type Deny, type Snapshot, type SnapshotOpts, type Wait
 import type { CDPBrowser, TargetInfo } from './cdp/browser.ts';
 import type { Json } from './cdp/connection.ts';
 import { capText, diffLines } from './format.ts';
-import { checkCall } from './call.ts';
+import { checkCall, callExpired } from './call.ts';
 import { checkColor, checkLabel, defaultLabel, type GroupColor } from './label.ts';
 import { DEFAULT_PORT, SLOTS } from './relay.ts';
 import { DEVICES, NETWORKS } from './emulation.ts';
@@ -408,11 +408,17 @@ export class Controller {
   }
 
   // ---- tabs ----
+  // A call that passed its deadline must not move the current tab: the agent may have picked another one since.
+  #setCurrent(sid: string) {
+    if (callExpired()) throw new Error('stopped before changing the current tab: this call passed its deadline');
+    this.current = sid;
+  }
+
   async newTab(url = 'about:blank', { window = this.window } = {}): Promise<string> {
     if (url !== 'about:blank') this.checkAllowed(url);
     const targetId = await this.browser.createTab('about:blank', { background: !this.front, newWindow: window === 'agent' });
     const sid = this.#register(targetId);
-    this.current = sid;
+    this.#setCurrent(sid);
     const tab = await this.tab(sid);
     await this.#front(sid);
     if (url !== 'about:blank') await tab.navigate(url);
@@ -465,7 +471,7 @@ export class Controller {
 
   async selectTab(sid: string | undefined) {
     if (!sid || !this.tabs.has(sid)) throw new Error(`no tab ${sid}`);
-    this.current = sid;
+    this.#setCurrent(sid);
     await this.#front(sid);
     return sid;
   }
@@ -498,7 +504,7 @@ export class Controller {
       await tab.root.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => {});
     }
     const nsid = this.#register(String(targetId));
-    this.current = nsid;
+    this.#setCurrent(nsid);
     await this.tab(nsid);
     await this.#front(nsid);
     return nsid;
@@ -587,7 +593,7 @@ export class Controller {
         const p = this.popups.pop();
         if (p && this.tabs.has(p.sid)) {
           // (a popup that closed at once, such as a download's, is not followed)
-          this.current = p.sid;
+          this.#setCurrent(p.sid);
           tab = await this.tab(p.sid);
           await this.#front(p.sid);
           await tab.settle({ max: 3000 });

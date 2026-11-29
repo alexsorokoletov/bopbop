@@ -124,3 +124,40 @@ test('the shared controller made during an expired call still works for the next
   await new Promise((r) => setTimeout(r, 500));
   assert.deepEqual(sent, ['Target.setDiscoverTargets']);
 });
+
+test('cleanup after the deadline still reaches the browser; new actions do not', async () => {
+  const { CDPConnection } = await import('../../src/cdp/connection.ts');
+  const { runCall, outsideCall } = await import('../../src/call.ts');
+  const sent = [];
+  const conn = new CDPConnection({ send: (s) => sent.push(JSON.parse(s).method), onMessage: () => {}, onClose: () => {}, close: () => {} });
+  const state = { expired: false };
+  /** @type {Promise<void>} */
+  const done = runCall(state, async () => {
+    await new Promise((r) => setTimeout(r, 30));
+    // (the fake browser never answers: send without waiting)
+    conn.send('Input.dispatchMouseEvent', { type: 'mousePressed' }).catch(() => {});
+    // a press that went out before the deadline must be released after it
+    conn.send('Input.dispatchMouseEvent', { type: 'mouseReleased' }).catch(() => {});
+    conn.send('Input.dispatchKeyEvent', { type: 'keyUp' }).catch(() => {});
+    conn.send('Input.dispatchKeyEvent', { type: 'keyDown' }).catch(() => {});
+    outsideCall(() => conn.send('Input.setInterceptDrags', { enabled: false })).catch(() => {});
+  });
+  state.expired = true;
+  await done;
+  assert.deepEqual(sent, ['Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.setInterceptDrags']);
+});
+
+test('an expired call cannot change the current tab', async () => {
+  const { Controller } = await import('../../src/controller.ts');
+  const { runCall } = await import('../../src/call.ts');
+  const noop = new Proxy({}, { get: (_, k) => (k === 'conn' ? { on: () => {} } : () => {}) }); // a browser that does nothing
+  const c = new Controller(noop, { front: false });
+  c.tabs.set('t1', {});
+  c.tabs.set('t2', {});
+  c.current = 't1';
+  await assert.rejects(
+    runCall({ expired: true }, () => c.selectTab('t2')),
+    /passed its deadline/,
+  );
+  assert.equal(c.current, 't1');
+});

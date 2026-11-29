@@ -1,6 +1,7 @@
 // One controlled tab over CDP: frames (incl. cross-origin OOPIFs), isolated-world agent,
 // trusted input, dialogs, console + network buffers, settle-after-action.
 
+import { outsideCall } from '../call.ts';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { pressKey } from './keys.ts';
@@ -757,7 +758,8 @@ export class Tab {
       return intercepted ? 'html5 drag' : 'mouse drag';
     } finally {
       off();
-      await s.send('Input.setInterceptDrags', { enabled: false }).catch(() => {});
+      // cleanup runs even after this call's deadline: it restores browser state, it does not act
+      await outsideCall(() => s.send('Input.setInterceptDrags', { enabled: false })).catch(() => {});
     }
   }
 
@@ -908,7 +910,7 @@ export class Tab {
         viewport: { w: vp.clientWidth, h: vp.clientHeight },
       };
     } finally {
-      if (marks) for (const f of this.frames.values()) await this.call(f.id, 'marks', [false]).catch(() => {});
+      if (marks) for (const f of this.frames.values()) await outsideCall(() => this.call(f.id, 'marks', [false])).catch(() => {}); // cleanup, also after the deadline
     }
   }
 

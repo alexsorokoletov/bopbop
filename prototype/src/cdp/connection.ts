@@ -15,6 +15,11 @@ class CDPError extends Error {
   code?: number;
 }
 
+const isRelease = (method: string, params: Json) =>
+  (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') ||
+  (method === 'Input.dispatchKeyEvent' && params?.type === 'keyUp') ||
+  (method === 'Input.setInterceptDrags' && params?.enabled === false);
+
 export class CDPConnection {
   #nextId = 1;
   #pending = new Map<number, { resolve: (v: Json) => void; reject: (e: Error) => void; method: string }>();
@@ -40,7 +45,8 @@ export class CDPConnection {
   send(method: string, params: Json = {}, sessionId?: string): Promise<Json> {
     if (this.#closed) return Promise.reject(new Error('CDP connection closed'));
     // a tool call that passed its deadline (the agent already got an error) must not act on the page any more
-    if (callExpired()) return Promise.reject(new Error(`stopped before ${method}: this call passed its deadline`));
+    // Releases still go out: a key or button pressed before the deadline must not stay down.
+    if (callExpired() && !isRelease(method, params)) return Promise.reject(new Error(`stopped before ${method}: this call passed its deadline`));
     const id = this.#nextId++;
     const msg: Json = { id, method, params };
     if (sessionId) msg.sessionId = sessionId;
