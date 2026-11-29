@@ -93,7 +93,7 @@ The extension pairs with the server by itself: no token to paste. Each video is 
 
 ## Why it feels different
 
-**It stays out of your way.** The agent works in its own tab group. It never takes your active tab and never steals focus. Up to 30 sessions share one Chrome, and each session sees only its own tabs. If you reload the extension or restart Chrome, the next call reconnects.
+**It stays out of your way.** The agent works in its own tab group. It never takes your active tab and never steals focus. Up to 30 sessions share one Chrome, and each session sees only its own tabs. To give the agent one of your tabs (a site you are signed in to), drag it into the agent's group or click the bopbop button on it; drag it out or click again to take it back. The agent never closes a tab you shared. If you reload the extension or restart Chrome, the next call reconnects.
 
 **It does not lie about clicks.** If a click changes nothing, bopbop tries once more with the keyboard. If that also fails, it reports `⚠ no effect`, not ✓.
 

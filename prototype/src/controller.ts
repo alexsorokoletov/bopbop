@@ -232,6 +232,7 @@ export class Controller {
   front: boolean;
   window: 'agent' | null;
   keepTabs: boolean;
+  shared = new Set<string>(); // targetIds of tabs the user shared with us (extension mode)
   notice = ''; // told to the agent once, with the next tool result (e.g. after a reconnect)
   downloads = new Map<string, Download>(); // by id, from the extension or CDP Browser.download* events
   deny: Deny | null;
@@ -279,6 +280,12 @@ export class Controller {
     });
     browser.onTabCreated((t: TargetInfo) => {
       const sid = this.#register(t.targetId);
+      if (t.shared) {
+        // the user gave us one of their tabs: never closed by us (not even by the allowlist)
+        this.shared.add(t.targetId);
+        this.notice = [this.notice, `the user shared tab ${sid} ${JSON.stringify(t.title.slice(0, 60))} ${t.url.slice(0, 100)}`].filter(Boolean).join('\n');
+        return;
+      }
       // With an allowlist, attach at once so Fetch interception covers the popup's first navigation.
       if (this.allow) {
         if (!this.allow(t.url) && t.url) this.browser.closeTab(t.targetId).catch(() => {});
@@ -290,12 +297,13 @@ export class Controller {
       // Attached tabs are guarded by Fetch interception; only unattached ones are closed here.
       const sid = this.byTarget.get(t.targetId);
       const ent = sid && this.tabs.get(sid);
-      if (this.allow && ent && !ent.tab && t.url && !this.allow(t.url) && !t.url.startsWith('chrome-error://'))
+      if (this.allow && ent && !ent.tab && !this.shared.has(t.targetId) && t.url && !this.allow(t.url) && !t.url.startsWith('chrome-error://'))
         this.browser.closeTab(t.targetId).catch(() => {});
     });
     browser.onTabDestroyed((targetId: string) => {
       const sid = this.byTarget.get(targetId);
       if (!sid) return;
+      if (this.shared.delete(targetId)) this.notice = [this.notice, `the user took back tab ${sid}`].filter(Boolean).join('\n');
       this.tabs.delete(sid);
       this.byTarget.delete(targetId);
       if (this.current === sid) this.current = this.#previous();
@@ -550,6 +558,7 @@ export class Controller {
   async closeTab(sid: string | null | undefined = this.current) {
     const ent = sid ? this.tabs.get(sid) : undefined;
     if (!ent) throw new Error(`no tab ${sid}`);
+    this.shared.delete(ent.targetId); // a shared tab is only given back (the extension never closes it)
     await this.browser.closeTab(ent.targetId);
     this.tabs.delete(sid!);
     this.byTarget.delete(ent.targetId);

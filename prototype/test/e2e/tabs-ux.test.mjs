@@ -246,6 +246,67 @@ test('file:// in extension mode is refused at once with what to do', async () =>
   await assert.rejects(c.navigate('file:///tmp/x.html'), /file:\/\/ pages cannot be opened in extension mode.*http/);
 });
 
+const until = async (fn, ms = 3000) => {
+  const t0 = Date.now();
+  let v;
+  while (!(v = await fn()) && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 50));
+  return v;
+};
+const agentGroup = () => swEval("chrome.tabGroups.query({}).then((gs) => gs.find((g) => g.title.startsWith('Agent:'))?.id)");
+
+test('a user tab dragged into the agent group is shared with the agent; dragged out, it is taken back', async () => {
+  await c.newTab(`${srv.base}/login-form/?agent-side`);
+  c.takeNotice();
+  const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?mine')}, active: false }).then((t) => t.id)`);
+  await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));
+  assert.doesNotMatch(await c.listTabs(), /\?mine/); // not shared yet: the agent does not see it
+  await swEval(`chrome.tabs.group({ groupId: ${await agentGroup()}, tabIds: [${userTab}] })`);
+  const line = await until(async () => (await c.listTabs()).split('\n').find((l) => l.includes('?mine')));
+  assert.ok(line, await c.listTabs());
+  assert.match(c.takeNotice(), /the user shared tab t\d+ "Listing cards" .*\?mine/);
+  const sid = /(t\d+)/.exec(line)[1];
+  assert.match(await c.snapshot({ tab: sid }), /Used laptops/);
+
+  await swEval(`chrome.tabs.ungroup(${userTab})`);
+  assert.ok(await until(async () => !(await c.listTabs()).includes('?mine')), await c.listTabs());
+  assert.match(c.takeNotice(), new RegExp(`the user took back tab ${sid}`));
+  await assert.rejects(c.snapshot({ tab: sid }), /no tab|not an agent tab|took back/);
+  assert.equal(await swEval(`chrome.tabs.get(${userTab}).then((t) => t.id, () => null)`), userTab); // still open
+  await swEval(`chrome.tabs.remove(${userTab})`);
+});
+
+test('the toolbar button shares the current user tab and takes it back on the next click', async () => {
+  const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?button')}, active: false }).then((t) => t.id)`);
+  await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));
+  c.takeNotice();
+  await swEval(`chrome.tabs.get(${userTab}).then((t) => globalThis.bbmToolbarClick(t))`);
+  assert.ok(await until(async () => (await c.listTabs()).includes('?button')), await c.listTabs());
+  assert.match(c.takeNotice(), /the user shared tab/);
+  assert.equal(await swEval(`chrome.action.getBadgeText({ tabId: ${userTab} })`), 'AI');
+  assert.equal(await swEval(`chrome.tabs.get(${userTab}).then((t) => t.groupId)`), await agentGroup());
+
+  await swEval(`chrome.tabs.get(${userTab}).then((t) => globalThis.bbmToolbarClick(t))`);
+  assert.ok(await until(async () => !(await c.listTabs()).includes('?button')), await c.listTabs());
+  assert.equal(await swEval(`chrome.action.getBadgeText({ tabId: ${userTab} })`), '');
+  assert.equal(await swEval(`chrome.tabs.get(${userTab}).then((t) => t.groupId)`), -1);
+  await swEval(`chrome.tabs.remove(${userTab})`);
+});
+
+test('close all never closes a tab the user shared: it is only given back', async () => {
+  const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?keep')}, active: false }).then((t) => t.id)`);
+  await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));
+  await c.newTab(`${srv.base}/login-form/?last`);
+  await swEval(`chrome.tabs.group({ groupId: ${await agentGroup()}, tabIds: [${userTab}] })`);
+  assert.ok(await until(async () => (await c.listTabs()).includes('?keep')));
+  await c.selectTab(/(t\d+)/.exec((await c.listTabs()).split('\n').find((l) => l.includes('?last')))[1]);
+  c.takeNotice();
+  await c.closeOthers();
+  assert.equal(await swEval(`chrome.tabs.get(${userTab}).then((t) => t.groupId, () => 'closed')`), -1);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.doesNotMatch(c.takeNotice(), /took back/); // the agent let go itself: no "the user took back"
+  await swEval(`chrome.tabs.remove(${userTab})`);
+});
+
 test('close all closes only agent tabs: the user tab stays open', async () => {
   const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/login-form/?user')}, active: false }).then((t) => t.id)`);
   await c.newTab(`${srv.base}/login-form/?one`);

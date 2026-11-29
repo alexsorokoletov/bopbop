@@ -42,6 +42,7 @@ class Session {
   color: GroupColor;
   lastAgentInput: number;
   touched: Set<number>;
+  shared: Set<number>;
   groupByWindow: Map<number, number>;
   retryDelay = backoff.min;
   nextTry = 0; // no connect attempt before this time
@@ -59,6 +60,7 @@ class Session {
     this.keepTabs = false; // Bbm.configure: keep agent tabs when the session ends
     this.lastAgentInput = 0; // popups are adopted only right after the agent's own input
     this.touched = new Set(); // agent tabs the user activated: kept (ungrouped) at session end
+    this.shared = new Set(); // the user's own tabs the user gave this session (group drag, toolbar): never closed
     this.groupByWindow = new Map(); // windowId -> groupId (one group per window: grouping moves tabs)
     this.label = ''; // Bbm.setLabel: group title "Agent:<label>" instead of "Agent N"
     this.color = 'purple'; // Bbm.setLabel: the agent's group color
@@ -85,6 +87,7 @@ class Session {
       title: tab.title || '',
       url: tab.url || tab.pendingUrl || 'about:blank',
       attached: this.attached.has(tab.id!),
+      shared: this.shared.has(tab.id!),
       openerId: tab.openerTabId != null && this.agentTabs.has(tab.openerTabId) ? String(tab.openerTabId) : undefined,
       browserContextId: 'default',
     };
@@ -136,6 +139,30 @@ class Session {
     const w = (await chrome.windows.create({ url, focused: false }))!;
     this.agentWindowId = w.id ?? null;
     return w.tabs![0];
+  }
+
+  get live() {
+    return this.ws?.readyState === 1 && this.ready;
+  }
+
+  // The user gives one of their tabs to this session (dragged into its group, or the toolbar button).
+  share(tab: chrome.tabs.Tab) {
+    if (owner.has(tab.id!)) return;
+    this.shared.add(tab.id!);
+    this.adopt(tab);
+    void chrome.action.setBadgeText({ tabId: tab.id!, text: 'AI' }).catch(() => {});
+  }
+
+  // The user takes a shared tab back: the debugger lets go and the agent loses it. The tab stays open.
+  unshare(tabId: number) {
+    if (!this.shared.delete(tabId)) return;
+    if (this.attached.delete(tabId)) chrome.debugger.detach({ tabId }).catch(() => {});
+    for (const [sid, t] of this.childSession) if (t === tabId) this.childSession.delete(sid);
+    this.agentTabs.delete(tabId);
+    this.touched.delete(tabId);
+    owner.delete(tabId);
+    void chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
+    if (this.discover) this.send({ method: 'Target.targetDestroyed', params: { targetId: String(tabId) } });
   }
 
   adopt(tab: chrome.tabs.Tab) {
@@ -203,8 +230,8 @@ class Session {
           ? await this.openInAgentWindow(url)
           : await chrome.tabs.create({ url, active: !params.background, windowId: await this.userWindow() });
         if (params.newWindow || !params.background) selfActivated.set(tab.id!, Date.now());
+        this.adopt(tab); // before grouping: a tab joining our group unowned would count as shared by the user
         await this.addToGroup(tab.id!);
-        this.adopt(tab);
         return { targetId: String(tab.id) };
       }
       case 'Bbm.duplicateTarget': {
@@ -215,13 +242,17 @@ class Session {
         if (!tab?.id) throw new Error('duplicate failed');
         selfActivated.set(tab.id, Date.now());
         if (params.background && prev?.id != null && prev.id !== tab.id) await chrome.tabs.update(prev.id, { active: true });
-        await this.addToGroup(tab.id);
         this.adopt(tab);
+        await this.addToGroup(tab.id);
         return { targetId: String(tab.id) };
       }
       case 'Target.closeTarget':
         this.own(params.targetId);
-        await chrome.tabs.remove(+params.targetId);
+        if (this.shared.has(+params.targetId)) {
+          // the user's tab: given back, never closed
+          this.unshare(+params.targetId);
+          await chrome.tabs.ungroup(+params.targetId).catch(() => {});
+        } else await chrome.tabs.remove(+params.targetId);
         return { success: true };
       case 'Target.activateTarget': {
         this.own(params.targetId);
@@ -361,10 +392,12 @@ class Session {
       owner.delete(id);
       const tab = await chrome.tabs.get(id).catch(() => null);
       if (!tab) continue;
-      if (this.touched.has(id) || tab.pinned) await chrome.tabs.ungroup(id).catch(() => {});
+      if (this.shared.has(id)) void chrome.action.setBadgeText({ tabId: id, text: '' }).catch(() => {});
+      if (this.touched.has(id) || this.shared.has(id) || tab.pinned) await chrome.tabs.ungroup(id).catch(() => {});
       else await chrome.tabs.remove(id).catch(() => {});
     }
     this.touched.clear();
+    this.shared.clear();
   }
 }
 
@@ -458,8 +491,8 @@ async function adoptPopup(tab: chrome.tabs.Tab) {
     await new Promise((r) => setTimeout(r, 300)); // the CDP event may come after onCreated
     if (!take()) return;
   }
-  await s.addToGroup(tab.id!);
   s.adopt(tab);
+  await s.addToGroup(tab.id!);
 }
 chrome.tabs.onCreated.addListener((tab) => void adoptPopup(tab));
 // A download is an agent's only when it starts right after that agent's input AND comes from one of its tabs:
@@ -527,10 +560,47 @@ chrome.downloads.onChanged.addListener((delta) => {
   if (delta.state && delta.state.current !== 'in_progress') downloadOwner.delete(delta.id);
   void chrome.downloads.search({ id: delta.id }).then(([d]) => d && s.send({ method: 'Bbm.download', params: downloadInfo(d) }));
 });
-chrome.tabs.onUpdated.addListener((tabId, _info, tab) => {
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (info.groupId !== undefined) groupChanged(tab);
   const s = owner.get(tabId);
   if (s?.discover) s.send({ method: 'Target.targetInfoChanged', params: { targetInfo: s.targetInfo(tab) } });
 });
+
+// A user tab dragged into an agent's group is shared with that agent; a shared tab dragged out is taken back.
+// The agent's own tabs stay its own (Chrome also ungroups a tab moved to another window).
+const sessionOfGroup = (groupId: number) => sessions.find((x) => x.live && [...x.groupByWindow.values()].includes(groupId));
+function groupChanged(tab: chrome.tabs.Tab) {
+  const s = owner.get(tab.id!);
+  if (s) {
+    if (s.shared.has(tab.id!) && tab.groupId !== s.groupByWindow.get(tab.windowId)) s.unshare(tab.id!);
+    return;
+  }
+  sessionOfGroup(tab.groupId)?.share(tab);
+}
+
+// The toolbar button: share the tab with the agent working in this window (or the only one), or take it back.
+async function toolbarClick(tab: chrome.tabs.Tab) {
+  const s = owner.get(tab.id!);
+  if (s) {
+    if (!s.shared.has(tab.id!)) return; // the agent's own tab
+    s.unshare(tab.id!);
+    await chrome.tabs.ungroup(tab.id!).catch(() => {});
+    return;
+  }
+  const live = sessions.filter((x) => x.live);
+  const target = live.find((x) => x.groupByWindow.has(tab.windowId)) ?? (live.length === 1 ? live[0] : undefined);
+  if (!target) {
+    await chrome.action.setTitle({
+      tabId: tab.id!,
+      title: live.length ? 'bopbop: drag this tab into the agent group to share it' : 'bopbop: no agent connected',
+    });
+    return;
+  }
+  target.share(tab);
+  await target.addToGroup(tab.id!);
+}
+chrome.action.onClicked.addListener((tab) => void toolbarClick(tab));
+(globalThis as { bbmToolbarClick?: typeof toolbarClick }).bbmToolbarClick = toolbarClick; // tests
 chrome.tabs.onActivated.addListener(({ tabId }) => {
   const s = owner.get(tabId);
   if (!s) return;
@@ -544,6 +614,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   if (!s) return;
   owner.delete(tabId);
   s.touched.delete(tabId);
+  s.shared.delete(tabId);
   s.agentTabs.delete(tabId);
   s.attached.delete(tabId);
   if (s.discover) s.send({ method: 'Target.targetDestroyed', params: { targetId: String(tabId) } });

@@ -45,7 +45,7 @@ Needs Node.js 24+ and Chrome (or Edge, Brave, Chromium) 125+.
 | `network` | Requests with time and size; `id`: phases, headers, bodies; `cookies`; `har` export. |
 | `emulate` | Device presets, viewport, dark mode, reduced motion, network and CPU throttling, `reset`; `window=true` resizes the agent window. |
 | `perf` | Web Vitals with ratings, long tasks, slowest and largest resources, heap and DOM size. |
-| `tabs` | List, open, select (one line), close (`all=true`: every agent tab but the current one), duplicate (keeps sessionStorage). Extension mode: `label` names the tab group `Agent:<1-5 letters, digits or emoji>` (default: project initials + slot, e.g. `Agent:CT2`). |
+| `tabs` | List, open, select (one line), close (`all=true`: every agent tab but the current one), duplicate (keeps sessionStorage). Extension mode: `label` names the tab group `Agent:<1-5 letters, digits or emoji>` (default: project initials + slot, e.g. `Agent:CT2`). The user can share one of their tabs: drag it into the agent group or click the bopbop button (the agent gets "the user shared tab t5 …"); dragging it out takes it back. |
 
 `act` steps: `click`, `type` (+`submit`), `press`, `hover`, `select` (native or custom combobox, verified), `check`/`uncheck`, `upload`, `drag` (+`position`), `click_xy`, `scroll` (+`until`), `wait`, `wait_for`, `dialog`, `navigate`. Any ref field also accepts `text=Label`.
 
