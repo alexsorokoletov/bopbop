@@ -10,6 +10,8 @@
     "codex",
     "mcp"
   ],
+  "homepage": "https://bopbop.dev",
+  "bugs": "https://github.com/alexsorokoletov/bopbop/issues",
   "license": "MIT",
   "author": "Alex Sorokoletov",
   "repository": {
