@@ -151,6 +151,11 @@ test('css=... >> nth=1 picks the second match (0-based)', async () => {
   assert.equal(r, '102');
 });
 
+test('nth= after a text= or role= part is refused (it would pick from the older css matches)', async () => {
+  await c.navigate(`${srv.base}/listing-cards/`);
+  await assert.rejects(c.evaluate({ expression: '(el) => el.outerHTML', ref: 'css=li.card >> text=Mac Studio >> nth=0' }), /nth=/);
+});
+
 test('capText leaves short text alone and marks cut text', () => {
   assert.equal(capText('abc', 10), 'abc');
   assert.equal(capText('x'.repeat(30), 10), 'x'.repeat(10) + '\n… (20 more chars; use maxChars)');
