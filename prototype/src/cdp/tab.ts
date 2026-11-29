@@ -634,7 +634,7 @@ export class Tab {
     for (let i = 0; i < 5 && fid !== this.mainFrameId; i++) {
       await sleep(50);
       const p2 = await this.call(fid, 'point', [ref, { ...opts, noScroll: true }]);
-      if (p2.error) break;
+      if (p2.error) throw new Error(p2.error); // gone or hidden meanwhile: never click the old point
       const off2 = await this.frameOffset(fid);
       const same = p2.x === p.x && p2.y === p.y && off2.x === off.x && off2.y === off.y;
       p = p2;
@@ -663,9 +663,21 @@ export class Tab {
   }
 
   async click(ref: string, opts: ClickOpts = {}) {
-    const p = await this.point(ref);
-    await this.mouseClick(p.x, p.y, opts);
-    return p;
+    let p = await this.point(ref);
+    if (p.fid === this.mainFrameId) {
+      await this.mouseClick(p.x, p.y, opts);
+      return p;
+    }
+    // In a child frame, the browser can send the press to an outer frame while the hit-test data of a frame
+    // in another process is not ready yet (just after a load): check that the element got it, else retry once.
+    for (let attempt = 0; ; attempt++) {
+      await this.call(p.fid, 'armHit', [ref]).catch(() => null);
+      await this.mouseClick(p.x, p.y, opts);
+      const hit = await this.call(p.fid, 'hitResult', [ref]).catch(() => null);
+      if (hit !== false || attempt > 0) return p;
+      await sleep(100);
+      p = await this.point(ref);
+    }
   }
 
   async hover(ref: string) {
