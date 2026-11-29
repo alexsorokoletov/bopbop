@@ -80,3 +80,47 @@ test('navigate and wait_for steps get their real default waits in the deadline',
   assert.ok(requestedMs({ steps: Array.from({ length: 10 }, () => ({ navigate: 'https://example.com/' })) }) >= 10 * 20_000);
   assert.ok(requestedMs({ steps: [{ wait_for: 'Done' }] }) >= 10_000 + 5000);
 });
+
+test('an expired call sends no more browser commands; other calls still can', async () => {
+  const { CDPConnection } = await import('../../src/cdp/connection.ts');
+  const { runCall } = await import('../../src/call.ts');
+  const sent = [];
+  const conn = new CDPConnection({ send: (s) => sent.push(JSON.parse(s).method), onMessage: () => {}, onClose: () => {}, close: () => {} });
+  const state = { expired: false };
+  let later;
+  await runCall(state, async () => {
+    conn.send('Runtime.evaluate', {}).catch(() => {});
+    later = (async () => {
+      await new Promise((r) => setTimeout(r, 50)); // the browser answered after the deadline
+      return conn.send('Input.dispatchMouseEvent', { type: 'mousePressed' });
+    })();
+  });
+  state.expired = true;
+  await assert.rejects(later, /passed its deadline/);
+  conn.send('Page.navigate', {}).catch(() => {}); // outside the expired call
+  assert.deepEqual(sent, ['Runtime.evaluate', 'Page.navigate']);
+});
+
+test('the shared controller made during an expired call still works for the next call', async () => {
+  process.env.BBM_CALL_TIMEOUT_MS = '300';
+  const { CDPConnection } = await import('../../src/cdp/connection.ts');
+  const sent = [];
+  const conn = new CDPConnection({ send: (s) => sent.push(JSON.parse(s).method), onMessage: () => {}, onClose: () => {}, close: () => {} });
+  let made;
+  const getController = () =>
+    (made ||= (async () => {
+      await new Promise((r) => setTimeout(r, 600)); // pairing takes longer than the first call's deadline
+      conn.send('Target.setDiscoverTargets', {}).catch(() => {});
+      return { ...stuck, evaluate: async () => 'ok' };
+    })());
+  const { buildServer } = await import('../../src/server.ts');
+  const server = buildServer(getController);
+  const [a, b] = (await import('@modelcontextprotocol/sdk/inMemory.js')).InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  const client = new Client({ name: 'test', version: '0' });
+  await client.connect(b);
+  const first = await client.callTool({ name: 'eval', arguments: { expression: '1' } });
+  assert.equal(first.isError, true);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.deepEqual(sent, ['Target.setDiscoverTargets']);
+});

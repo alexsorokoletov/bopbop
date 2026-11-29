@@ -17,7 +17,7 @@ import { GROUP_COLORS } from './label.ts';
 import { setupNativePairing } from './native-host.ts';
 import { packageVersion } from './version.ts';
 import { capText } from './format.ts';
-import { runCall, checkCall } from './call.ts';
+import { runCall, checkCall, outsideCall } from './call.ts';
 import { ControllerSource } from './session.ts';
 import type { CDPBrowser } from './cdp/browser.ts';
 
@@ -168,7 +168,7 @@ export function buildServer(getController: () => Controller | Promise<Controller
     async (args: A): Promise<CallToolResult> => {
       let c: Controller;
       try {
-        c = await getController();
+        c = await outsideCall(getController);
         checkCall('the first browser action'); // the browser connected only after the deadline
       } catch (e: any) {
         return fail(e.message);
@@ -182,7 +182,7 @@ export function buildServer(getController: () => Controller | Promise<Controller
           if (!(typeof retry === 'function' ? retry(args) : retry))
             return fail('the browser connection dropped during this call; the next call reconnects. Take a new snapshot, then run the steps that did not run.');
           try {
-            c = await getController();
+            c = await outsideCall(getController);
             return withNotice(c, await fn(c, args));
           } catch (e2: any) {
             return fail(e2.message);

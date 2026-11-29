@@ -13,3 +13,6 @@ export const callExpired = (): boolean => store.getStore()?.expired === true;
 export function checkCall(what: string): void {
   if (callExpired()) throw new Error(`stopped before ${what}: this call passed its deadline`);
 }
+
+/** Runs fn outside any tool call: shared work (creating the controller, pairing) must not stop with one call. */
+export const outsideCall = <T>(fn: () => T): T => store.exit(fn);
