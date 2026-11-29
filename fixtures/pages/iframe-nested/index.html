@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Nested frames</title></head>
+<!-- Test-only page (no bench task): 4 levels of frames. L1 same origin -> L2 other origin -> L3 other origin
+     (same as L2) -> L4 sandboxed srcdoc (opaque origin). The deepest button must get a ref and take a click. -->
+<body><h1>Top</h1>
+<iframe title="Level 1" src="level1.html" style="width:700px;height:520px"></iframe>
+</body></html>
