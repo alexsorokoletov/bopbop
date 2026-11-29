@@ -419,7 +419,7 @@ const windowOpened = new Map<number, number[]>(); // agent tabId -> times its pa
 chrome.debugger.onEvent.addListener((source, method, params: Json) => {
   const s = owner.get(source.tabId!);
   if (!s) return;
-  if (method === 'Page.downloadWillBegin') announced.set(params.url, { s, at: Date.now() });
+  if (method === 'Page.downloadWillBegin') announce(params.url, s, source.tabId!);
   if (method === 'Page.windowOpen') windowOpened.set(source.tabId!, [...(windowOpened.get(source.tabId!) || []), Date.now()]);
   if (method === 'Target.attachedToTarget') s.childSession.set(params.sessionId, source.tabId!);
   if (method === 'Target.detachedFromTarget') s.childSession.delete(params.sessionId);
@@ -460,12 +460,20 @@ chrome.tabs.onCreated.addListener((tab) => void adoptPopup(tab));
 // referrer / the URL of a file opened directly is an agent tab's page. Never by origin alone: a user tab on the
 // same site would match.
 const downloadOwner = new Map<number, Session>(); // download id -> session
-const announced = new Map<string, { s: Session; at: number }>(); // download URL -> agent session that announced it
+const announced = new Map<string, { s: Session; tabId: number; at: number }>(); // download URL -> agent tab that announced it
+const ANNOUNCE_MS = 3000; // Chrome creates the download milliseconds after the announcement
+function announce(url: string, s: Session, tabId: number) {
+  for (const [u, a] of announced) if (Date.now() - a.at > ANNOUNCE_MS) announced.delete(u);
+  announced.set(url, { s, tabId, at: Date.now() });
+}
+chrome.tabs.onRemoved.addListener((tabId) => {
+  for (const [u, a] of announced) if (a.tabId === tabId) announced.delete(u);
+});
 const pageKey = (url: string | undefined) => (url || '').replace(/#.*/, '');
 function announcedBy(d: chrome.downloads.DownloadItem) {
   for (const url of [d.url, d.finalUrl]) {
     const a = url ? announced.get(url) : undefined;
-    if (a && Date.now() - a.at < 10_000) {
+    if (a && Date.now() - a.at < ANNOUNCE_MS) {
       announced.delete(url);
       return a.s;
     }
