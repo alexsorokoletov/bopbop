@@ -215,3 +215,51 @@ test('a failed modifier release after a good key press is reported', async () =>
   };
   await assert.rejects(pressKey(session, 'Shift+a'), /not attached/);
 });
+
+test('a press the browser got before the deadline but answered after it is still released', async () => {
+  const { CDPConnection } = await import('../../src/cdp/connection.ts');
+  const { runCall } = await import('../../src/call.ts');
+  const { Tab } = await import('../../src/cdp/tab.ts');
+  const sent = [];
+  let deliver;
+  const conn = new CDPConnection({
+    send: (raw) => {
+      const m = JSON.parse(raw);
+      sent.push(m.params.type);
+      // the press reaches the page, but its reply comes after the deadline; everything else answers at once
+      if (m.params.type === 'mousePressed') setTimeout(() => ((state.expired = true), deliver(JSON.stringify({ id: m.id, result: {} }))), 5);
+      else setTimeout(() => deliver(JSON.stringify({ id: m.id, result: {} })), 0);
+    },
+    onMessage: (cb) => (deliver = cb),
+    onClose: () => {},
+    close: () => {},
+  });
+  const state = { expired: false };
+  const fake = Object.create(Tab.prototype);
+  Object.defineProperty(fake, 'root', { value: conn.session('s1') });
+  await runCall(state, () => fake.mouseClick(10, 10, { count: 2 })).catch(() => {});
+  assert.deepEqual(sent, ['mouseMoved', 'mousePressed', 'mouseReleased']);
+});
+
+test('a snapshot whose child frame answers after the deadline fails (no late write to lastSnapshot)', async () => {
+  const { runCall } = await import('../../src/call.ts');
+  const { Tab } = await import('../../src/cdp/tab.ts');
+  const state = { expired: false };
+  const session = { id: 's1', send: async () => ({ node: { frameId: 'child' } }) };
+  const fake = new Tab({}, 't1', session);
+  fake.mainFrameId = 'main';
+  fake.frames = new Map([
+    ['main', { id: 'main', prefix: '', session }],
+    ['child', { id: 'child', prefix: 'f1', session }],
+  ]);
+  fake.call = async (fid, fn) => {
+    if (fn === 'el') return { objectId: 'o1' };
+    if (fid === 'main') return { lines: [{ d: 0, t: 'iframe' }], frames: [{ at: 0, ref: 'e1', depth: 0 }], injections: 0, url: 'u' };
+    state.expired = true;
+    throw new Error('reply to Runtime.callFunctionOn came after this call passed its deadline');
+  };
+  await assert.rejects(
+    runCall(state, () => fake.snapshot({ scope: 'page' })),
+    /passed its deadline/,
+  );
+});

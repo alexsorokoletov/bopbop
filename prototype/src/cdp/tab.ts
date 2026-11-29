@@ -1,7 +1,7 @@
 // One controlled tab over CDP: frames (incl. cross-origin OOPIFs), isolated-world agent,
 // trusted input, dialogs, console + network buffers, settle-after-action.
 
-import { outsideCall } from '../call.ts';
+import { callExpired, outsideCall } from '../call.ts';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { pressKey } from './keys.ts';
@@ -552,6 +552,7 @@ export class Tab {
         snap = await this.call(fid, 'snapshot', [{ prefix: f.prefix, mode: opts.mode, viewport: opts.viewport, ref }]);
       } catch (e: any) {
         if (depth === 0) throw e; // the page (or the scope) itself: no snapshot, not one with no URL
+        if (callExpired()) throw e; // not an unavailable frame: this call is over and must not return a snapshot
         lines.push(' '.repeat(depth) + `(frame unavailable: ${e.message})`);
         return null;
       }
@@ -653,7 +654,7 @@ export class Tab {
       try {
         await s.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: i, modifiers });
       } catch (e: any) {
-        if (/passed its deadline/.test(e.message)) sent = false; // the guard stopped it: never reached the page
+        if (/^stopped before .*passed its deadline/.test(e.message)) sent = false; // the guard stopped it: never reached the page
         throw e;
       } finally {
         // a press that may have reached the page is always released (no button stays down)

@@ -54,9 +54,10 @@ export class CDPConnection {
       this.#pending.set(id, { resolve, reject, method });
       this.transport.send(JSON.stringify(msg));
     });
-    // a reply that comes after the call's deadline is refused too, so the late call writes no shared state
+    // a reply that comes after the call's deadline is refused too, so the late call writes no shared state.
+    // Input is the exception: it already reached the page, and the caller must know so that it releases it.
     return reply.then((v) => {
-      if (callExpired() && !isRelease(method, params)) throw new Error(`reply to ${method} came after this call passed its deadline`);
+      if (callExpired() && !method.startsWith('Input.')) throw new Error(`reply to ${method} came after this call passed its deadline`);
       return v;
     });
   }
