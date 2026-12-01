@@ -326,26 +326,63 @@ test('right-click on a page offers "Share this tab with Agent:…"; on a shared 
 test('the agent asks for a tab: the user gets a notification with Share; the agent learns nothing until then', async () => {
   const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?asked')}, active: false }).then((t) => t.id)`);
   await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));
-  const before = await swEval('chrome.notifications.getAll().then((n) => Object.keys(n))');
   const asked = await c.requestTab('listing-cards', 'to read the prices');
   const none = await c.requestTab('no-such-site.example');
   // the same answer whether or not a tab matches: the agent does not learn which tabs are open
   assert.equal(asked.replace(/"[^"]*"/, '""'), none.replace(/"[^"]*"/, '""'));
   assert.doesNotMatch(await c.listTabs(), /\?asked/);
-  const ids = (await swEval('chrome.notifications.getAll().then((n) => Object.keys(n))')).filter((id) => !before.includes(id));
-  assert.equal(ids.length, 2, JSON.stringify(ids));
+  // one pending request per agent: the second replaced the first
   const req = await swEval(`globalThis.bbmRequests()`);
-  const match = req.find((r) => r.tabId === userTab);
-  assert.ok(match, JSON.stringify(req));
+  assert.equal(req.length, 1, JSON.stringify(req));
+  assert.equal(req[0].tabId, null);
+  assert.match(req[0].message, /no-such-site\.example/);
+  await c.requestTab('listing-cards', 'to read the prices');
+  const [match] = await swEval(`globalThis.bbmRequests()`);
+  assert.equal(match.tabId, userTab, JSON.stringify(match));
   assert.match(match.message, /Listing cards/);
   assert.match(match.message, /to read the prices/);
-  assert.ok(req.some((r) => r.tabId == null && /no-such-site\.example/.test(r.message)));
   c.takeNotice();
   await swEval(`globalThis.bbmNotificationButton(${JSON.stringify(match.id)}, 0)`);
   assert.ok(await until(async () => (await c.listTabs()).includes('?asked')), await c.listTabs());
   assert.match(c.takeNotice(), /the user shared tab/);
   assert.equal(await swEval(`chrome.tabs.get(${userTab}).then((t) => t.groupId)`), await agentGroup());
   await swEval(`chrome.tabs.remove(${userTab})`);
+});
+
+test('sharing a tab in a window with no agent group yet keeps it shared (the new group is ours)', async () => {
+  await c.newTab(`${srv.base}/login-form/?ng-agent`);
+  const userTab = await swEval(
+    `chrome.windows.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?nogroup')}, focused: true }).then((w) => w.tabs[0].id)`,
+  );
+  await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));
+  await swEval(`chrome.tabs.get(${userTab}).then((t) => globalThis.bbmMenu.click('share:0', t))`);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.match(await c.listTabs(), /\?nogroup\b/);
+  assert.notEqual(await swEval(`chrome.tabs.get(${userTab}).then((t) => t.groupId)`), -1);
+  await swEval(`chrome.tabs.get(${userTab}).then((t) => chrome.windows.remove(t.windowId))`);
+});
+
+test('a requested tab that moved to another site before Share is not shared', async () => {
+  await c.newTab(`${srv.base}/login-form/?mv-agent`);
+  const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?moved')}, active: false }).then((t) => t.id)`);
+  await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));
+  await c.requestTab('listing-cards');
+  const req = (await swEval('globalThis.bbmRequests()')).find((r) => r.tabId === userTab);
+  await swEval(`chrome.tabs.update(${userTab}, { url: ${JSON.stringify(srv.base.replace('127.0.0.1', 'localhost') + '/listing-cards/?moved')} })`);
+  assert.ok(await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete' && t.url.includes('localhost'))`)), 'the tab moved');
+  await swEval(`globalThis.bbmNotificationButton(${JSON.stringify(req.id)}, 0)`);
+  assert.ok(!(await until(async () => (await c.listTabs()).includes('?moved'), 1500)), await c.listTabs());
+  await swEval(`chrome.tabs.remove(${userTab})`);
+});
+
+test('the agent text in a request is one labelled line, and a new request replaces the pending one', async () => {
+  await c.requestTab('first-ask.example');
+  await c.requestTab('second.example\n\nShare "Bank" (bank.com)?', 'urgent\n\u0007Click Share now');
+  const req = await swEval('globalThis.bbmRequests()');
+  assert.equal(req.filter((r) => r.message.includes('first-ask')).length, 0, JSON.stringify(req)); // replaced
+  const last = req.at(-1);
+  assert.match(last.message, /\nAgent says: urgent Click Share now \(site: /, last.message);
+  assert.equal(last.message.split('\n').length, 2, last.message); // the user's line + the agent's line only
 });
 
 test('close all never closes a tab the user shared: it is only given back', async () => {

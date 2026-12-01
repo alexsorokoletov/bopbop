@@ -94,6 +94,7 @@ class Session {
   }
 
   async addToGroup(tabId: number) {
+    selfGrouping.add(tabId); // Chrome reports the group change before we know the new group id
     try {
       const { windowId } = await chrome.tabs.get(tabId);
       const existing = this.groupByWindow.get(windowId);
@@ -120,6 +121,8 @@ class Session {
       await rememberColored(this.title, this.color);
     } catch {
       /* groups unsupported (e.g. headless): ignore */
+    } finally {
+      selfGrouping.delete(tabId);
     }
   }
 
@@ -170,18 +173,31 @@ class Session {
   // The agent asks for one of the user's tabs: a notification offers the best match (Share / Not now).
   // The agent gets the same empty answer either way: it never learns which tabs are open.
   async requestTab(match: string, reason: string) {
-    match = match.trim().toLowerCase().slice(0, 200);
+    // agent text: one line, no control characters, shown apart from what the extension checked
+    const clean = (t: string, n: number) =>
+      t
+        // oxlint-disable-next-line no-control-regex -- removing control characters is the point
+        .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, n);
+    match = clean(match, 100).toLowerCase();
     if (!match) throw new Error('match is required');
-    reason = reason.trim().slice(0, 120);
+    reason = clean(reason, 120);
+    for (const [id, r] of requests)
+      if (r.s === this) {
+        requests.delete(id); // one pending request per agent: the new one replaces it
+        void chrome.notifications.clear(id);
+      }
     const tabs = (await chrome.tabs.query({})).filter((t) => t.id != null && !owner.has(t.id) && tabMatches(t.url, match));
     tabs.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0));
     const tab = tabs[0];
-    const why = reason ? `\nWhy: ${reason}` : '';
+    const host = tab ? new URL(tab.url!).hostname : '';
     const message = tab
-      ? `Share "${(tab.title || '').slice(0, 80)}" (${new URL(tab.url!).hostname})?${why}`
-      : `Open a tab on ${match}, then right-click the page and choose "Share this tab with ${this.title}".${why}`;
+      ? `Share "${clean(tab.title || '', 80)}" (${host})?${reason ? `\nAgent says: ${reason}` : ''}`
+      : `Open a tab you want to share, then right-click the page and choose "Share this tab with ${this.title}".\nAgent says: ${reason ? `${reason} ` : ''}(site: ${match})`;
     const id = `req-${this.slot}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    requests.set(id, { s: this, tabId: tab?.id, message });
+    requests.set(id, { s: this, tabId: tab?.id, origin: tab ? new URL(tab.url!).origin : undefined, message });
     await chrome.notifications.create(id, {
       type: 'basic',
       iconUrl: chrome.runtime.getURL('icons/icon-128.png'),
@@ -609,7 +625,9 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
 // A user tab dragged into an agent's group is shared with that agent; a shared tab dragged out is taken back.
 // The agent's own tabs stay its own (Chrome also ungroups a tab moved to another window).
 const sessionOfGroup = (groupId: number) => sessions.find((x) => x.live && [...x.groupByWindow.values()].includes(groupId));
+const selfGrouping = new Set<number>(); // tabs addToGroup is grouping right now
 function groupChanged(tab: chrome.tabs.Tab) {
+  if (selfGrouping.has(tab.id!)) return;
   const s = owner.get(tab.id!);
   if (s) {
     if (s.shared.has(tab.id!) && tab.groupId !== s.groupByWindow.get(tab.windowId)) s.unshare(tab.id!);
@@ -690,7 +708,7 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
 chrome.windows.onFocusChanged.addListener(() => void refreshMenu());
 
 // The agent's tab requests (notifications): Share adds the tab to that agent's group; a click on the body shows the tab.
-const requests = new Map<string, { s: Session; tabId?: number; message: string }>();
+const requests = new Map<string, { s: Session; tabId?: number; origin?: string; message: string }>();
 function tabMatches(url: string | undefined, match: string) {
   if (!url || !/^https?:/.test(url)) return false;
   const host = new URL(url).hostname;
@@ -703,6 +721,8 @@ async function requestButton(id: string, index: number) {
   if (!r || index !== 0 || r.tabId == null || !r.s.live) return;
   const tab = await chrome.tabs.get(r.tabId).catch(() => null);
   if (!tab?.id || owner.has(tab.id)) return;
+  // the user agreed to share the site the notification named: not where the tab went since
+  if (!tab.url || !/^https?:/.test(tab.url) || new URL(tab.url).origin !== r.origin) return;
   r.s.share(tab);
   await r.s.addToGroup(tab.id);
 }
