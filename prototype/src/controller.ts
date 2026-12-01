@@ -474,6 +474,15 @@ export class Controller {
 
   /** Extension mode: name this session's tab group "Agent:<label>" (1-5 letters, digits or emoji) and color it.
    *  '' restores the default name; a color alone keeps the name, a name alone keeps the color. */
+  /** Ask the user to share one of their tabs (extension mode): they get a notification with Share. */
+  async requestTab(match?: string, reason?: string) {
+    if (this.browser.mode !== 'extension') throw new Error('tab requests work only in extension mode (BBM_MODE=extension)');
+    const m = match?.trim();
+    if (!m) throw new Error('request needs match=<site or part of the URL>, e.g. match=search.google.com');
+    await this.browser.conn.send('Bbm.requestTab', { match: m, reason: reason?.trim() || '' });
+    return `asked the user to share a tab on "${m}". If they do, a later result says "the user shared tab tN". You cannot see their other tabs.`;
+  }
+
   async setLabel(label?: string, color?: string) {
     if (this.browser.mode !== 'extension') throw new Error('labels work only in extension mode (BBM_MODE=extension)');
     let next = '';

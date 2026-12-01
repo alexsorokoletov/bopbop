@@ -304,6 +304,50 @@ test('the toolbar button shares the current user tab and takes it back on the ne
   await swEval(`chrome.tabs.remove(${userTab})`);
 });
 
+test('right-click on a page offers "Share this tab with Agent:…"; on a shared tab, "Stop sharing"', async () => {
+  await c.newTab(`${srv.base}/login-form/?menu-agent`);
+  const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?rclick')}, active: true }).then((t) => t.id)`);
+  await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));
+  const menu = () => swEval('globalThis.bbmMenu.items()');
+  const share = await until(async () => (await menu()).find((i) => i.visible && i.id.startsWith('share:')));
+  assert.match(share?.title || '', /^Share this tab with Agent/, JSON.stringify(await menu()));
+  c.takeNotice();
+  await swEval(`chrome.tabs.get(${userTab}).then((t) => globalThis.bbmMenu.click(${JSON.stringify(share.id)}, t))`);
+  assert.ok(await until(async () => (await c.listTabs()).includes('?rclick')), await c.listTabs());
+  assert.match(c.takeNotice(), /the user shared tab/);
+  const stop = await until(async () => (await menu()).find((i) => i.visible && i.id === 'unshare'));
+  assert.equal(stop?.title, 'Stop sharing this tab with the agent');
+  assert.ok(!(await menu()).some((i) => i.visible && i.id.startsWith('share:'))); // already shared
+  await swEval(`chrome.tabs.get(${userTab}).then((t) => globalThis.bbmMenu.click('unshare', t))`);
+  assert.ok(await until(async () => !(await c.listTabs()).includes('?rclick')));
+  await swEval(`chrome.tabs.remove(${userTab})`);
+});
+
+test('the agent asks for a tab: the user gets a notification with Share; the agent learns nothing until then', async () => {
+  const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?asked')}, active: false }).then((t) => t.id)`);
+  await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));
+  const before = await swEval('chrome.notifications.getAll().then((n) => Object.keys(n))');
+  const asked = await c.requestTab('listing-cards', 'to read the prices');
+  const none = await c.requestTab('no-such-site.example');
+  // the same answer whether or not a tab matches: the agent does not learn which tabs are open
+  assert.equal(asked.replace(/"[^"]*"/, '""'), none.replace(/"[^"]*"/, '""'));
+  assert.doesNotMatch(await c.listTabs(), /\?asked/);
+  const ids = (await swEval('chrome.notifications.getAll().then((n) => Object.keys(n))')).filter((id) => !before.includes(id));
+  assert.equal(ids.length, 2, JSON.stringify(ids));
+  const req = await swEval(`globalThis.bbmRequests()`);
+  const match = req.find((r) => r.tabId === userTab);
+  assert.ok(match, JSON.stringify(req));
+  assert.match(match.message, /Listing cards/);
+  assert.match(match.message, /to read the prices/);
+  assert.ok(req.some((r) => r.tabId == null && /no-such-site\.example/.test(r.message)));
+  c.takeNotice();
+  await swEval(`globalThis.bbmNotificationButton(${JSON.stringify(match.id)}, 0)`);
+  assert.ok(await until(async () => (await c.listTabs()).includes('?asked')), await c.listTabs());
+  assert.match(c.takeNotice(), /the user shared tab/);
+  assert.equal(await swEval(`chrome.tabs.get(${userTab}).then((t) => t.groupId)`), await agentGroup());
+  await swEval(`chrome.tabs.remove(${userTab})`);
+});
+
 test('close all never closes a tab the user shared: it is only given back', async () => {
   const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?keep')}, active: false }).then((t) => t.id)`);
   await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));
