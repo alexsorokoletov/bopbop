@@ -89,6 +89,7 @@ The extension pairs with the server by itself: no token to paste. Each video is 
 | [Claude Code on macOS](docs/demos/bopbop-mac-claude.mp4) | Claude Code opens a blog post and summarizes it in the agent's own tab group. |
 | [Codex on macOS](docs/demos/bopbop-mac-codex.mp4) | The same task in Codex. |
 | [Terminal on macOS](docs/demos/bopbop-mac-terminal.mp4) | The raw MCP calls: label the tab group, navigate, snapshot, click, read. |
+| [Share a tab](docs/demos/bopbop-share-tab.mp4) | The agent asks for your PBS tab and you click Share; right-click a page to share it or to stop sharing. |
 | [Windows 11 + Edge](docs/demos/bopbop-windows-edge.mp4) | Native pairing on Windows through the registry, then navigate and click. |
 
 ## Why it feels different
