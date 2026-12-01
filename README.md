@@ -110,7 +110,7 @@ The extension pairs with the server by itself: no token to paste. Each video is 
 - A compact snapshot (`role "name" [e5] states`) that sees into iframes and shadow DOM.
 - In an open dialog or composer, snapshots cover only that dialog.
 - `extract` gives tables and records as JSON. `read` gives the main content as Markdown.
-- 13 tools, ~2.5k tokens of definitions (others use 5–7k).
+- 14 tools, ~3.5k tokens of definitions (others use 5–7k).
 
 **Your Chrome, shared politely**
 - Extension mode drives your real profile. Agent tabs close when the session ends, except the tabs that you used.
