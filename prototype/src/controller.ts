@@ -232,6 +232,7 @@ export class Controller {
   front: boolean;
   window: 'agent' | null;
   keepTabs: boolean;
+  shared = new Set<string>(); // targetIds of tabs the user shared with us (extension mode)
   notice = ''; // told to the agent once, with the next tool result (e.g. after a reconnect)
   downloads = new Map<string, Download>(); // by id, from the extension or CDP Browser.download* events
   deny: Deny | null;
@@ -278,7 +279,20 @@ export class Controller {
       this.#download({ id: guid, state: state === 'completed' ? 'complete' : 'interrupted', bytes: receivedBytes, path: filePath });
     });
     browser.onTabCreated((t: TargetInfo) => {
+      if (t.shared && this.allow && !this.allow(t.url)) {
+        // the allowlist holds for the user's tabs too: give it back (the extension ungroups it, never closes it)
+        this.browser.closeTab(t.targetId).catch(() => {});
+        this.notice = [this.notice, `the user shared a tab outside the allowlist (BBM_ALLOW): ${t.url.slice(0, 100)}; given back`].join('\n').trim();
+        return;
+      }
       const sid = this.#register(t.targetId);
+      if (t.shared) {
+        // the user gave us one of their tabs: we never close it
+        this.shared.add(t.targetId);
+        this.notice = [this.notice, `the user shared tab ${sid} ${JSON.stringify(t.title.slice(0, 60))} ${t.url.slice(0, 100)}`].filter(Boolean).join('\n');
+        if (this.allow) this.tab(sid).catch(() => {}); // attach now: Fetch interception guards its next navigations
+        return;
+      }
       // With an allowlist, attach at once so Fetch interception covers the popup's first navigation.
       if (this.allow) {
         if (!this.allow(t.url) && t.url) this.browser.closeTab(t.targetId).catch(() => {});
@@ -296,6 +310,7 @@ export class Controller {
     browser.onTabDestroyed((targetId: string) => {
       const sid = this.byTarget.get(targetId);
       if (!sid) return;
+      if (this.shared.delete(targetId)) this.notice = [this.notice, `the user took back tab ${sid}`].filter(Boolean).join('\n');
       this.tabs.delete(sid);
       this.byTarget.delete(targetId);
       if (this.current === sid) this.current = this.#previous();
@@ -459,6 +474,15 @@ export class Controller {
 
   /** Extension mode: name this session's tab group "Agent:<label>" (1-5 letters, digits or emoji) and color it.
    *  '' restores the default name; a color alone keeps the name, a name alone keeps the color. */
+  /** Ask the user to share one of their tabs (extension mode): they get a notification with Share. */
+  async requestTab(match?: string, reason?: string) {
+    if (this.browser.mode !== 'extension') throw new Error('tab requests work only in extension mode (BBM_MODE=extension)');
+    const m = match?.trim();
+    if (!m) throw new Error('request needs match=<site or part of the URL>, e.g. match=search.google.com');
+    await this.browser.conn.send('Bbm.requestTab', { match: m, reason: reason?.trim() || '' });
+    return `asked the user to share a tab on "${m}". If they do, a later result says "the user shared tab tN". You cannot see their other tabs.`;
+  }
+
   async setLabel(label?: string, color?: string) {
     if (this.browser.mode !== 'extension') throw new Error('labels work only in extension mode (BBM_MODE=extension)');
     let next = '';
@@ -550,6 +574,7 @@ export class Controller {
   async closeTab(sid: string | null | undefined = this.current) {
     const ent = sid ? this.tabs.get(sid) : undefined;
     if (!ent) throw new Error(`no tab ${sid}`);
+    this.shared.delete(ent.targetId); // a shared tab is only given back (the extension never closes it)
     await this.browser.closeTab(ent.targetId);
     this.tabs.delete(sid!);
     this.byTarget.delete(ent.targetId);

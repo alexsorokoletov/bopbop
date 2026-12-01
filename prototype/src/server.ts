@@ -205,23 +205,26 @@ export function buildServer(getController: () => Controller | Promise<Controller
     'tabs',
     {
       description:
-        'List, open, select, close (all=true: every tab but the current one) or duplicate tabs. duplicate = copy of the tab with its sessionStorage (keeps sign-ins stored there). select returns one line unless snapshot is set. Extension mode: action=label names your tab group "Agent:<label>": 1-5 letters, digits or emoji for your task (e.g. ALD, CW2, 🧪); empty restores the default. color sets the group color (alone: keeps the name).',
+        'List, open, select, close (all=true: every tab but the current one) or duplicate tabs. duplicate = copy with its sessionStorage (keeps sign-ins). select returns one line (unless snapshot). Extension mode: action=request match=<site> reason=<why> asks the user to share a tab. action=label names your tab group "Agent:<label>": 1-5 letters, digits or emoji for your task (e.g. ALD, CW2, 🧪); empty restores the default. color sets the group color (alone: keeps the name).',
       inputSchema: {
-        action: z.enum(['list', 'new', 'select', 'close', 'duplicate', 'label']).default('list'),
+        action: z.enum(['list', 'new', 'select', 'close', 'duplicate', 'label', 'request']).default('list'),
         tab: z.string().optional(),
         url: z.string().optional(),
         all: z.boolean().optional(),
         label: z.string().optional(),
+        match: z.string().optional(),
+        reason: z.string().optional(),
         color: z.enum(GROUP_COLORS).optional().describe('action=label: tab group color (default purple)'),
         snapshot: z.enum(['full', 'interactive', 'none']).optional().describe('after new/select/duplicate; default full for new with url, none otherwise'),
       },
     },
-    wrap(async (c, { action, tab, url, all, label, color, snapshot }) => {
+    wrap(async (c, { action, tab, url, all, label, color, snapshot, match, reason }) => {
       const snap = async (sid: string | null | undefined, def: string) => {
         const mode = snapshot || def;
         return mode === 'none' ? c.tabLine(sid) : c.snapshot({ mode: mode === 'interactive' ? 'interactive' : undefined });
       };
       if (action === 'label') return text(await c.setLabel(label, color));
+      if (action === 'request') return text(await c.requestTab(match, reason));
       if (action === 'new') {
         const sid = await c.newTab(url);
         return text(`opened ${sid}\n` + (url || snapshot ? await snap(sid, 'full') : ''));
