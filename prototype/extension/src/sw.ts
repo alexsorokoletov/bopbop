@@ -681,7 +681,9 @@ async function buildMenu() {
   next.push({ id: 'unshare', title: 'Stop sharing this tab with the agent', visible: !!(s && active?.id != null && s.shared.has(active.id)) });
   menuItems = next;
   await chrome.contextMenus.removeAll();
-  for (const i of next) chrome.contextMenus.create({ id: i.id, title: i.title, visible: i.visible, contexts: ['all'] }, () => void chrome.runtime.lastError);
+  // only the items that apply: with one item Chrome shows it in the page menu itself, not in a "bopbop relay" submenu
+  for (const i of next.filter((x) => x.visible))
+    chrome.contextMenus.create({ id: i.id, title: i.title, contexts: ['all'] }, () => void chrome.runtime.lastError);
 }
 async function menuClick(id: string, tab?: chrome.tabs.Tab) {
   if (tab?.id == null) return;
