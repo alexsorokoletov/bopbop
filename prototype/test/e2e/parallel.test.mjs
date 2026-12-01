@@ -8,7 +8,7 @@ import { Controller } from '../../src/controller.ts';
 import { launchWithExtension } from '../helpers/extension.mjs';
 
 const BASE = 9362;
-let srv, chromium, a, b, ca, cb;
+let srv, chromium, a, b, ca, cb, swEval;
 before(async () => {
   srv = await startServer({ port: 0 });
   const token = randomBytes(16).toString('hex');
@@ -21,6 +21,11 @@ before(async () => {
   cb = new Controller(b, { front: false });
   await ca.init();
   await cb.init();
+  const { targetInfos } = await chromium.conn.send('Target.getTargets');
+  const sw = targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${chromium.extensionId}/`));
+  const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
+  swEval = async (expr) =>
+    (await chromium.conn.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, sessionId)).result?.value;
 });
 after(async () => {
   await a?.close().catch(() => {});
@@ -51,6 +56,28 @@ test('both sessions act at the same time', async () => {
   ]);
   assert.ok(ra.ok, ra.text);
   assert.ok(rb.ok, rb.text);
+});
+
+const until = async (fn, ms = 3000) => {
+  const t0 = Date.now();
+  let v;
+  while (!(v = await fn()) && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 50));
+  return v;
+};
+
+test('a shared tab dragged from one agent group into another is shared with the second agent', async () => {
+  const groupOf = async (c) => swEval(`chrome.tabs.get(${+c.tabs.get(c.current).targetId}).then((t) => t.groupId)`);
+  const ga = await groupOf(ca),
+    gb = await groupOf(cb);
+  assert.notEqual(ga, gb);
+  const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?hop')}, active: false }).then((t) => t.id)`);
+  await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));
+  await swEval(`chrome.tabs.group({ groupId: ${ga}, tabIds: [${userTab}] })`);
+  assert.ok(await until(async () => (await ca.listTabs()).includes('?hop')), await ca.listTabs());
+  await swEval(`chrome.tabs.group({ groupId: ${gb}, tabIds: [${userTab}] })`);
+  assert.ok(await until(async () => !(await ca.listTabs()).includes('?hop')), await ca.listTabs());
+  assert.ok(await until(async () => (await cb.listTabs()).includes('?hop')), await cb.listTabs());
+  await swEval(`chrome.tabs.remove(${userTab})`);
 });
 
 test('ending one session leaves the other one working', async () => {

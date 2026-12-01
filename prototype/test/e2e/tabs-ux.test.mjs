@@ -323,6 +323,33 @@ test('right-click on a page offers "Share this tab with Agent:…"; on a shared 
   await swEval(`chrome.tabs.remove(${userTab})`);
 });
 
+test('the right-click menu follows the focused window, not only the last activated tab', async () => {
+  const menu = () => swEval('globalThis.bbmMenu.items()');
+  const w1 = await swEval(`chrome.windows.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?focus-one')}, focused: true }).then((w) => w.id)`);
+  const t1 = await swEval(`chrome.tabs.query({ windowId: ${w1} }).then((ts) => ts[0].id)`);
+  await until(() => swEval(`chrome.tabs.get(${t1}).then((t) => t.status === 'complete')`));
+  await swEval(`chrome.tabs.get(${t1}).then((t) => globalThis.bbmMenu.click('share:0', t))`);
+  assert.ok(await until(async () => (await menu()).some((i) => i.visible && i.id === 'unshare')), JSON.stringify(await menu()));
+  const w2 = await swEval(`chrome.windows.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?focus-two')}, focused: true }).then((w) => w.id)`);
+  assert.ok(await until(async () => (await menu()).some((i) => i.visible && i.id.startsWith('share:'))), JSON.stringify(await menu()));
+  await swEval(`globalThis.bbmMenu.focus(${w1})`); // the user moves to window 1: no tab is activated (headless Chrome fires no focus event)
+  assert.ok(await until(async () => (await menu()).some((i) => i.visible && i.id === 'unshare')), JSON.stringify(await menu()));
+  await swEval(`chrome.windows.remove(${w2})`);
+  await swEval(`chrome.windows.remove(${w1})`);
+});
+
+test('after a service-worker restart, a tab the user had shared is given back (ungrouped), so cleanup never closes it', async () => {
+  await c.newTab(`${srv.base}/login-form/?rs-agent`);
+  const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?restart')}, active: false }).then((t) => t.id)`);
+  await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));
+  await swEval(`chrome.tabs.get(${userTab}).then((t) => globalThis.bbmToolbarClick(t))`);
+  assert.ok(await until(async () => (await c.listTabs()).includes('?restart')), await c.listTabs());
+  await swEval('globalThis.bbmRestart()'); // in-memory state gone, as after a worker restart; storage.session stays
+  assert.equal(await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.groupId === -1)`)), true);
+  assert.equal(await swEval(`chrome.action.getBadgeText({ tabId: ${userTab} })`), '');
+  await swEval(`chrome.tabs.remove(${userTab})`);
+});
+
 test('the agent asks for a tab: the user gets a notification with Share; the agent learns nothing until then', async () => {
   const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?asked')}, active: false }).then((t) => t.id)`);
   await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));
