@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "bopbop relay",
   "version": "0.1.0",
-  "description": "Your AI agent (Claude Code, Codex, Cursor) works in your real Chrome, in its own tab group. Your tabs stay yours. Local, no cloud.",
+  "description": "AI agents (Claude Code, Codex, Cursor) use your real Chrome in their own tab group. You pick which tabs to share. Local, no cloud.",
   "minimum_chrome_version": "125",
   "permissions": ["debugger", "tabs", "tabGroups", "storage", "alarms", "scripting", "nativeMessaging", "downloads", "contextMenus", "notifications"],
   "background": {
