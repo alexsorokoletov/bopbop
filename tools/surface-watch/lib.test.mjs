@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { diffSets, diffTools, schemaParams, parseTracker, appendRows, stableJson, normalizeTools } from './lib.mjs';
+import { diffSets, diffTools, schemaParams, parseTracker, appendRows, stableJson, normalizeTools, gitPath } from './lib.mjs';
 
 test('diffSets: added and removed, sorted', () => {
   assert.deepEqual(diffSets(['b', 'a', 'c'], ['c', 'd', 'a']), { added: ['d'], removed: ['b'] });
@@ -79,4 +79,9 @@ test('schemaParams: nested object fields are separate paths, so a change inside 
   const d = diffTools(before, after);
   assert.deepEqual(d.changed.act.added, ['steps[].hover']);
   assert.deepEqual(d.changed.act.removed, ['steps[].click']);
+});
+
+test('gitPath: Windows separators become the forward slashes git HEAD:<path> needs', () => {
+  assert.equal(gitPath('surface\\cdp.json'), 'surface/cdp.json');
+  assert.equal(gitPath('surface/cdp.json'), 'surface/cdp.json');
 });

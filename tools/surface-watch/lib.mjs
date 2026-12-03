@@ -85,12 +85,15 @@ export function stableJson(v) {
   return JSON.stringify(sort(v), null, 1) + '\n';
 }
 
+/** A relative path as git tree paths spell it (forward slashes, also on Windows). */
+export const gitPath = (rel) => rel.split('\\').join('/');
+
 /** The snapshot as committed at HEAD (the "previous" one), else null. */
 export function previousSnapshot(name) {
   const rel = relative(ROOT, join(SURFACE, name));
   try {
     return JSON.parse(
-      execFileSync('git', ['show', `HEAD:${rel}`], {
+      execFileSync('git', ['show', `HEAD:${gitPath(rel)}`], {
         cwd: ROOT,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
