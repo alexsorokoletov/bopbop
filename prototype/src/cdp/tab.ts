@@ -940,14 +940,15 @@ export class Tab {
       const tl = Date.now();
       if (newDoc) {
         if (history) {
-          // A new document's inline history changes do not complete its load.
-          while (
-            this.loads <= loads &&
-            !completion.restored &&
-            (completion.committed || (completion.initiation && completion.initiation !== 'historySameDocument') || this.historyChanges <= historyChanges) &&
-            Date.now() - tl < 15000
-          )
-            await sleep(30);
+          // Done when the new document loaded, the page came back from the back-forward cache, or a same-document
+          // entry changed history. A new document's inline history changes do not count: once a new document
+          // committed, or the traversal started as a different-document one, only DOMContentLoaded or a cache
+          // restore ends the wait. Page.frameStartedNavigating needs Chrome 132+; without it the committed check
+          // is the guard.
+          const sameDocumentDone = () =>
+            !completion.committed && !(completion.initiation && completion.initiation !== 'historySameDocument') && this.historyChanges > historyChanges;
+          const historyDone = () => this.loads > loads || completion.restored || sameDocumentDone();
+          while (!historyDone() && Date.now() - tl < 15000) await sleep(30);
         } else await this.waitLoad(loads);
       }
       if (process.env.BBM_TRACE) console.error(`[navigate] load ${Date.now() - tl}ms loads=${this.loads}`);
