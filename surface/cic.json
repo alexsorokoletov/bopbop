@@ -1,0 +1,143 @@
+{
+ "claudeVersion": "2.1.334 (Claude Code)",
+ "server": "Claude in Chrome 1.0.0",
+ "source": "claude --claude-in-chrome-mcp, MCP tools/list",
+ "tools": {
+  "browser_batch": {
+   "params": {
+    "actions": "object[]!"
+   }
+  },
+  "computer": {
+   "params": {
+    "action": "enum(left_click|right_click|type|screenshot|wait|scroll|key|left_click_drag|double_click|triple_click|zoom|scroll_to|hover)!",
+    "coordinate": "number[]",
+    "duration": "number",
+    "modifiers": "string",
+    "ref": "string",
+    "region": "number[]",
+    "repeat": "number",
+    "save_to_disk": "boolean",
+    "scale": "number",
+    "scroll_amount": "number",
+    "scroll_direction": "enum(up|down|left|right)",
+    "start_coordinate": "number[]",
+    "tabId": "number!",
+    "text": "string"
+   }
+  },
+  "file_upload": {
+   "params": {
+    "paths": "string[]!",
+    "ref": "string!",
+    "tabId": "number!"
+   }
+  },
+  "find": {
+   "params": {
+    "query": "string!",
+    "tabId": "number!"
+   }
+  },
+  "form_input": {
+   "params": {
+    "ref": "string!",
+    "tabId": "number!",
+    "value": "string|boolean|number!"
+   }
+  },
+  "get_page_text": {
+   "params": {
+    "tabId": "number!"
+   }
+  },
+  "gif_creator": {
+   "params": {
+    "action": "enum(start_recording|stop_recording|export|clear)!",
+    "download": "boolean",
+    "filename": "string",
+    "options": "object",
+    "tabId": "number!"
+   }
+  },
+  "javascript_tool": {
+   "params": {
+    "action": "string!",
+    "tabId": "number!",
+    "text": "string!"
+   }
+  },
+  "list_connected_browsers": {
+   "params": {}
+  },
+  "navigate": {
+   "params": {
+    "tabId": "number",
+    "url": "string!"
+   }
+  },
+  "read_console_messages": {
+   "params": {
+    "clear": "boolean",
+    "limit": "number",
+    "onlyErrors": "boolean",
+    "pattern": "string",
+    "tabId": "number!"
+   }
+  },
+  "read_network_requests": {
+   "params": {
+    "clear": "boolean",
+    "limit": "number",
+    "tabId": "number!",
+    "urlPattern": "string"
+   }
+  },
+  "read_page": {
+   "params": {
+    "depth": "number",
+    "filter": "enum(interactive|all)",
+    "max_chars": "number",
+    "ref_id": "string",
+    "tabId": "number!"
+   }
+  },
+  "resize_window": {
+   "params": {
+    "height": "number!",
+    "tabId": "number!",
+    "width": "number!"
+   }
+  },
+  "select_browser": {
+   "params": {
+    "deviceId": "string!"
+   }
+  },
+  "switch_browser": {
+   "params": {}
+  },
+  "tabs_close_mcp": {
+   "params": {
+    "tabId": "integer!"
+   }
+  },
+  "tabs_context_mcp": {
+   "params": {
+    "createIfEmpty": "boolean"
+   }
+  },
+  "tabs_create_mcp": {
+   "params": {}
+  },
+  "upload_image": {
+   "params": {
+    "coordinate": "number[]",
+    "filename": "string",
+    "imageId": "string!",
+    "ref": "string",
+    "tabId": "number!"
+   }
+  }
+ }
+}

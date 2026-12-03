@@ -1,0 +1,560 @@
+{
+ "npmVersion": "1.15.0",
+ "sha": "f1b1719a52e894bef95fae48b39da8a70d1a2660",
+ "source": "https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/f1b1719a52e894bef95fae48b39da8a70d1a2660/docs/tool-reference.md",
+ "tools": {
+  "analyze_heapsnapshot_contexts": {
+   "category": "Memory",
+   "params": {
+    "filePath": "string!",
+    "maxNameLength": "integer",
+    "pageIdx": "integer",
+    "pageSize": "integer",
+    "retainedSize": "string",
+    "scopeInfoNodeId": "integer"
+   }
+  },
+  "click": {
+   "category": "Input automation",
+   "params": {
+    "dblClick": "boolean",
+    "includeSnapshot": "boolean",
+    "pageId": "number!",
+    "uid": "string!"
+   }
+  },
+  "click_at": {
+   "category": "Input automation",
+   "params": {
+    "dblClick": "boolean",
+    "includeSnapshot": "boolean",
+    "pageId": "number!",
+    "x": "number!",
+    "y": "number!"
+   }
+  },
+  "close_heapsnapshot": {
+   "category": "Memory",
+   "params": {
+    "filePath": "string!"
+   }
+  },
+  "close_page": {
+   "category": "Navigation automation",
+   "params": {
+    "pageId": "number!"
+   }
+  },
+  "compare_heapsnapshots": {
+   "category": "Memory",
+   "params": {
+    "baseFilePath": "string!",
+    "classIndex": "number",
+    "currentFilePath": "string!",
+    "maxNameLength": "integer",
+    "pageIdx": "integer",
+    "pageSize": "integer"
+   }
+  },
+  "configure_webauthn": {
+   "category": "WebAuthn",
+   "params": {
+    "enabled": "boolean!",
+    "hasResidentKey": "boolean",
+    "hasUserVerification": "boolean",
+    "isUserVerified": "boolean",
+    "pageId": "number!",
+    "protocol": "enum: ctap2|u2f",
+    "transport": "enum: internal|usb|nfc|ble|hybrid"
+   }
+  },
+  "drag": {
+   "category": "Input automation",
+   "params": {
+    "from_uid": "string!",
+    "includeSnapshot": "boolean",
+    "pageId": "number!",
+    "to_uid": "string!"
+   }
+  },
+  "emulate": {
+   "category": "Emulation",
+   "params": {
+    "colorScheme": "enum: dark|light|auto",
+    "cpuThrottlingRate": "number",
+    "extraHttpHeaders": "string",
+    "forcedColors": "enum: active|none|auto",
+    "geolocation": "string",
+    "networkConditions": "enum: Offline|Slow 3G|Fast 3G|Slow 4G|Fast 4G",
+    "pageId": "number!",
+    "prefersContrast": "enum: more|less|custom|no-preference|auto",
+    "prefersReducedMotion": "enum: reduce|no-preference|auto",
+    "userAgent": "string",
+    "viewport": "string"
+   }
+  },
+  "evaluate_script": {
+   "category": "Debugging",
+   "params": {
+    "args": "array",
+    "dialogAction": "string",
+    "filePath": "string",
+    "format": "enum: function|script",
+    "function": "string",
+    "pageId": "number",
+    "serviceWorkerId": "string",
+    "sourcePath": "string",
+    "waitForStableDom": "boolean"
+   }
+  },
+  "execute_3p_developer_tool": {
+   "category": "Third-party",
+   "params": {
+    "pageId": "number!",
+    "params": "string",
+    "toolName": "string!"
+   }
+  },
+  "execute_webmcp_tool": {
+   "category": "WebMCP",
+   "params": {
+    "input": "string",
+    "pageId": "number!",
+    "toolName": "string!"
+   }
+  },
+  "fill": {
+   "category": "Input automation",
+   "params": {
+    "includeSnapshot": "boolean",
+    "pageId": "number!",
+    "uid": "string!",
+    "value": "string!"
+   }
+  },
+  "fill_form": {
+   "category": "Input automation",
+   "params": {
+    "elements": "array!",
+    "includeSnapshot": "boolean",
+    "pageId": "number!"
+   }
+  },
+  "get_console_message": {
+   "category": "Debugging",
+   "params": {
+    "msgid": "number!",
+    "pageId": "number!",
+    "serviceWorkerId": "string"
+   }
+  },
+  "get_css_styles": {
+   "category": "Debugging",
+   "params": {
+    "computedProperties": "array",
+    "pageId": "number!",
+    "pageIdx": "integer",
+    "pageSize": "integer",
+    "uid": "string!"
+   }
+  },
+  "get_heapsnapshot_class_nodes": {
+   "category": "Memory",
+   "params": {
+    "filePath": "string!",
+    "filterName": "enum: objectsRetainedByDetachedDomNodes|objectsRetainedByConsole|objectsRetainedByEventHandlers|objectsRetainedByContexts|sharedNativeContext|noNativeContext|attributedToSpecificNativeContext",
+    "id": "number!",
+    "maxNameLength": "integer",
+    "objectId": "number",
+    "pageIdx": "integer",
+    "pageSize": "integer"
+   }
+  },
+  "get_heapsnapshot_details": {
+   "category": "Memory",
+   "params": {
+    "filePath": "string!",
+    "filterName": "enum: objectsRetainedByDetachedDomNodes|objectsRetainedByConsole|objectsRetainedByEventHandlers|objectsRetainedByContexts|sharedNativeContext|noNativeContext|attributedToSpecificNativeContext",
+    "maxNameLength": "integer",
+    "objectId": "number",
+    "pageIdx": "integer",
+    "pageSize": "integer"
+   }
+  },
+  "get_heapsnapshot_dominators": {
+   "category": "Memory",
+   "params": {
+    "filePath": "string!",
+    "maxNameLength": "integer",
+    "nodeId": "number!"
+   }
+  },
+  "get_heapsnapshot_duplicate_strings": {
+   "category": "Memory",
+   "params": {
+    "filePath": "string!",
+    "maxNameLength": "integer",
+    "maxNodeIds": "integer",
+    "pageIdx": "integer",
+    "pageSize": "integer"
+   }
+  },
+  "get_heapsnapshot_edges": {
+   "category": "Memory",
+   "params": {
+    "excludePrimitives": "boolean",
+    "filePath": "string!",
+    "maxNameLength": "integer",
+    "nodeId": "number!",
+    "pageIdx": "integer",
+    "pageSize": "integer",
+    "retainedSize": "string",
+    "sortBy": "enum: retainedSize|selfSize|name"
+   }
+  },
+  "get_heapsnapshot_object_details": {
+   "category": "Memory",
+   "params": {
+    "filePath": "string!",
+    "maxNameLength": "integer",
+    "nodeId": "number!"
+   }
+  },
+  "get_heapsnapshot_retainers": {
+   "category": "Memory",
+   "params": {
+    "filePath": "string!",
+    "maxNameLength": "integer",
+    "nodeId": "number!",
+    "pageIdx": "integer",
+    "pageSize": "integer"
+   }
+  },
+  "get_heapsnapshot_retaining_paths": {
+   "category": "Memory",
+   "params": {
+    "filePath": "string!",
+    "maxDepth": "number",
+    "maxNameLength": "integer",
+    "maxNodes": "number",
+    "maxSiblings": "number",
+    "nodeId": "number!"
+   }
+  },
+  "get_heapsnapshot_summary": {
+   "category": "Memory",
+   "params": {
+    "filePath": "string!",
+    "maxNameLength": "integer"
+   }
+  },
+  "get_network_request": {
+   "category": "Network",
+   "params": {
+    "pageId": "number!",
+    "reqid": "number",
+    "requestFilePath": "string",
+    "responseFilePath": "string",
+    "serviceWorkerId": "string"
+   }
+  },
+  "get_os_app_state": {
+   "category": "Progressive Web Apps",
+   "params": {
+    "manifestId": "string!"
+   }
+  },
+  "handle_dialog": {
+   "category": "Input automation",
+   "params": {
+    "action": "enum: accept|dismiss!",
+    "pageId": "number!",
+    "promptText": "string"
+   }
+  },
+  "hover": {
+   "category": "Input automation",
+   "params": {
+    "includeSnapshot": "boolean",
+    "pageId": "number!",
+    "uid": "string!"
+   }
+  },
+  "install_extension": {
+   "category": "Extensions",
+   "params": {
+    "path": "string!"
+   }
+  },
+  "install_pwa": {
+   "category": "Progressive Web Apps",
+   "params": {
+    "displayMode": "enum: standalone|browser",
+    "installUrlOrBundleUrl": "string!",
+    "manifestId": "string!"
+   }
+  },
+  "launch_pwa": {
+   "category": "Progressive Web Apps",
+   "params": {
+    "manifestId": "string!",
+    "url": "string"
+   }
+  },
+  "lighthouse_audit": {
+   "category": "Debugging",
+   "params": {
+    "device": "enum: desktop|mobile",
+    "mode": "enum: navigation|snapshot",
+    "outputDirPath": "string",
+    "pageId": "number!"
+   }
+  },
+  "list_3p_developer_tools": {
+   "category": "Third-party",
+   "params": {
+    "pageId": "number!"
+   }
+  },
+  "list_console_messages": {
+   "category": "Debugging",
+   "params": {
+    "includePreservedMessages": "boolean",
+    "includeStackTraces": "boolean",
+    "pageId": "number!",
+    "pageIdx": "integer",
+    "pageSize": "integer",
+    "serviceWorkerId": "string",
+    "types": "array"
+   }
+  },
+  "list_extensions": {
+   "category": "Extensions",
+   "params": {}
+  },
+  "list_network_requests": {
+   "category": "Network",
+   "params": {
+    "includePreservedRequests": "boolean",
+    "pageId": "number!",
+    "pageIdx": "integer",
+    "pageSize": "integer",
+    "resourceTypes": "array",
+    "serviceWorkerId": "string"
+   }
+  },
+  "list_pages": {
+   "category": "Navigation automation",
+   "params": {}
+  },
+  "list_webmcp_tools": {
+   "category": "WebMCP",
+   "params": {
+    "pageId": "number!"
+   }
+  },
+  "mock_network": {
+   "category": "Network mocks",
+   "params": {
+    "abort": "boolean",
+    "allowOrigin": "string",
+    "body": "string",
+    "pageId": "number!",
+    "resourceType": "enum: document|stylesheet|image|media|font|script|texttrack|xhr|fetch|prefetch|eventsource|manifest|signedexchange|ping|cspviolationreport|preflight|fedcm|other",
+    "route": "string",
+    "upstream": "string"
+   }
+  },
+  "navigate_page": {
+   "category": "Navigation automation",
+   "params": {
+    "handleBeforeUnload": "enum: accept|dismiss",
+    "ignoreCache": "boolean",
+    "initScript": "string",
+    "pageId": "number!",
+    "timeout": "integer",
+    "type": "enum: url|back|forward|reload",
+    "url": "string"
+   }
+  },
+  "new_page": {
+   "category": "Navigation automation",
+   "params": {
+    "background": "boolean",
+    "isolatedContext": "string",
+    "timeout": "integer",
+    "url": "string!"
+   }
+  },
+  "performance_analyze_insight": {
+   "category": "Performance",
+   "params": {
+    "insightName": "string!",
+    "insightSetId": "string!",
+    "pageId": "number!"
+   }
+  },
+  "performance_start_trace": {
+   "category": "Performance",
+   "params": {
+    "autoStop": "boolean",
+    "filePath": "string",
+    "ignoreCache": "boolean",
+    "pageId": "number!",
+    "reload": "boolean"
+   }
+  },
+  "performance_stop_trace": {
+   "category": "Performance",
+   "params": {
+    "filePath": "string",
+    "pageId": "number!"
+   }
+  },
+  "press_key": {
+   "category": "Input automation",
+   "params": {
+    "includeSnapshot": "boolean",
+    "key": "string!",
+    "pageId": "number!"
+   }
+  },
+  "query_heapsnapshot_objects": {
+   "category": "Memory",
+   "params": {
+    "className": "string",
+    "filePath": "string!",
+    "isDetached": "boolean",
+    "maxNameLength": "integer",
+    "nodeType": "string",
+    "pageIdx": "integer",
+    "pageSize": "integer",
+    "propertyName": "string",
+    "retainedSize": "string",
+    "selfSize": "string",
+    "sortBy": "enum: retainedSize|selfSize|id"
+   }
+  },
+  "reload_extension": {
+   "category": "Extensions",
+   "params": {
+    "id": "string!"
+   }
+  },
+  "remove_network_mock": {
+   "category": "Network mocks",
+   "params": {
+    "pageId": "number!",
+    "resourceType": "enum: document|stylesheet|image|media|font|script|texttrack|xhr|fetch|prefetch|eventsource|manifest|signedexchange|ping|cspviolationreport|preflight|fedcm|other",
+    "route": "string"
+   }
+  },
+  "resize_page": {
+   "category": "Emulation",
+   "params": {
+    "height": "integer!",
+    "pageId": "number!",
+    "width": "integer!"
+   }
+  },
+  "screencast_start": {
+   "category": "Debugging",
+   "params": {
+    "filePath": "string",
+    "pageId": "number!"
+   }
+  },
+  "screencast_stop": {
+   "category": "Debugging",
+   "params": {
+    "pageId": "number!"
+   }
+  },
+  "select_page": {
+   "category": "Navigation automation",
+   "params": {
+    "bringToFront": "boolean",
+    "pageId": "number!"
+   }
+  },
+  "set_logpoints": {
+   "category": "Debugging",
+   "params": {
+    "logpoints": "array!",
+    "pageId": "number!"
+   }
+  },
+  "take_heapsnapshot": {
+   "category": "Memory",
+   "params": {
+    "filePath": "string!",
+    "pageId": "number!"
+   }
+  },
+  "take_screenshot": {
+   "category": "Debugging",
+   "params": {
+    "filePath": "string",
+    "format": "enum: png|jpeg|webp",
+    "fullPage": "boolean",
+    "omitBackground": "boolean",
+    "pageId": "number!",
+    "quality": "number",
+    "uid": "string"
+   }
+  },
+  "take_snapshot": {
+   "category": "Debugging",
+   "params": {
+    "filePath": "string",
+    "pageId": "number!",
+    "selector": "string",
+    "verbose": "boolean"
+   }
+  },
+  "trigger_extension_action": {
+   "category": "Extensions",
+   "params": {
+    "id": "string!"
+   }
+  },
+  "type_text": {
+   "category": "Input automation",
+   "params": {
+    "pageId": "number!",
+    "submitKey": "string",
+    "text": "string!"
+   }
+  },
+  "uninstall_extension": {
+   "category": "Extensions",
+   "params": {
+    "id": "string!"
+   }
+  },
+  "uninstall_pwa": {
+   "category": "Progressive Web Apps",
+   "params": {
+    "manifestId": "string!"
+   }
+  },
+  "upload_file": {
+   "category": "Input automation",
+   "params": {
+    "filePaths": "array!",
+    "includeSnapshot": "boolean",
+    "pageId": "number!",
+    "uid": "string!"
+   }
+  },
+  "wait_for": {
+   "category": "Navigation automation",
+   "params": {
+    "pageId": "number!",
+    "text": "array!",
+    "timeout": "integer",
+    "visible": "boolean"
+   }
+  }
+ }
+}

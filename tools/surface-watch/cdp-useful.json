@@ -1,0 +1,133 @@
+{
+  "Page.printToPDF": {
+    "feature": "save page as PDF",
+    "effort": "S",
+    "note": "opencode #445 asks for PDF export"
+  },
+  "Page.getAnnotatedPageContent": {
+    "feature": "Chrome's own structured page content for AI (main text, forms, actionable nodes)",
+    "effort": "M",
+    "note": "compare with read/snapshot output size"
+  },
+  "Accessibility.queryAXTree": {
+    "feature": "find nodes by role + accessible name in the native AX tree (closed shadow roots, ARIA computed by Chrome)",
+    "effort": "M"
+  },
+  "Accessibility.getFullAXTree": {
+    "feature": "native accessibility tree as an alternative snapshot source",
+    "effort": "M"
+  },
+  "Page.setInterceptFileChooserDialog": {
+    "feature": "catch file pickers opened by a click (Page.fileChooserOpened) and fill them",
+    "effort": "S"
+  },
+  "Fetch.fulfillRequest": {
+    "feature": "mock / stub network responses",
+    "effort": "M",
+    "note": "cdt-mcp has mock_network"
+  },
+  "Fetch.continueWithAuth": {
+    "feature": "answer HTTP basic/digest auth prompts (Fetch.authRequired)",
+    "effort": "S"
+  },
+  "Network.setExtraHTTPHeaders": {
+    "feature": "add headers to every request (auth tokens, feature flags)",
+    "effort": "S"
+  },
+  "Network.setBlockedURLs": {
+    "feature": "block URL patterns (ads, trackers, heavy media) to cut load time",
+    "effort": "S"
+  },
+  "Network.setCacheDisabled": { "feature": "disable cache for fresh loads", "effort": "S" },
+  "Network.setCookie": {
+    "feature": "set a cookie (session hand-off, consent cookies)",
+    "effort": "S",
+    "note": "cdt-mcp #3470 asks to start signed in from a cookie file"
+  },
+  "Network.deleteCookies": { "feature": "delete cookies (log out, reset state)", "effort": "S" },
+  "Storage.clearDataForOrigin": {
+    "feature": "reset site storage for a clean test run",
+    "effort": "S"
+  },
+  "Emulation.setGeolocationOverride": { "feature": "fake location", "effort": "S" },
+  "Emulation.setTimezoneOverride": { "feature": "fake time zone", "effort": "S" },
+  "Emulation.setLocaleOverride": { "feature": "fake locale (i18n checks)", "effort": "S" },
+  "Emulation.setEmulatedVisionDeficiency": {
+    "feature": "simulate color blindness / blur for accessibility review",
+    "effort": "S"
+  },
+  "Page.startScreencast": {
+    "feature": "frame stream for video / GIF recording of a session",
+    "effort": "M",
+    "note": "cic gif_creator, cdt-mcp screencast_start"
+  },
+  "Tracing.start": {
+    "feature": "performance trace with insights (LCP breakdown, long-task attribution)",
+    "effort": "L",
+    "note": "cdt-mcp performance_start_trace"
+  },
+  "WebAuthn.addVirtualAuthenticator": {
+    "feature": "virtual passkey authenticator for sign-in tests",
+    "effort": "M",
+    "note": "cdt-mcp configure_webauthn"
+  },
+  "CSS.getMatchedStylesForNode": {
+    "feature": "matched CSS rules of an element (why does it look like this)",
+    "effort": "S",
+    "note": "cdt-mcp get_css_styles"
+  },
+  "CSS.getComputedStyleForNode": {
+    "feature": "computed style of an element without eval",
+    "effort": "S"
+  },
+  "DOMDebugger.getEventListeners": {
+    "feature": "find clickable non-semantic elements (div with click listener) for the snapshot",
+    "effort": "M"
+  },
+  "Audits.enable": {
+    "feature": "page issues (CORS, mixed content, cookie, CSP) via Audits.issueAdded",
+    "effort": "S"
+  },
+  "Debugger.setBreakpointByUrl": {
+    "feature": "logpoints / conditional breakpoints for debugging page JS",
+    "effort": "M",
+    "note": "cdt-mcp set_logpoints; cdt-mcp #407 asks for interactive debugging (12 reactions)"
+  },
+  "Overlay.highlightNode": {
+    "feature": "show the user which element the agent acts on",
+    "effort": "S"
+  },
+  "Overlay.setInspectMode": {
+    "feature": "let the user pick an element in the page and hand it to the agent",
+    "effort": "M",
+    "note": "cdt-mcp #268 (28 comments), opencode #256"
+  },
+  "DOM.getNodeForLocation": {
+    "feature": "map an x,y point (screenshot) to an element / ref",
+    "effort": "S"
+  },
+  "Page.captureSnapshot": { "feature": "MHTML archive of the page", "effort": "S" },
+  "Page.stopLoading": { "feature": "stop a hung page load", "effort": "S" },
+  "Input.dispatchTouchEvent": {
+    "feature": "real touch input for mobile emulation (tap, swipe)",
+    "effort": "M"
+  },
+  "Input.synthesizeScrollGesture": {
+    "feature": "native smooth scroll gesture (scroll-linked lazy loading)",
+    "effort": "S"
+  },
+  "HeapProfiler.takeHeapSnapshot": {
+    "feature": "heap snapshot for memory-leak analysis",
+    "effort": "L",
+    "note": "cdt-mcp has 14 heap tools"
+  },
+  "Security.setIgnoreCertificateErrors": {
+    "feature": "open local dev sites with self-signed certs",
+    "effort": "S"
+  },
+  "Browser.setPermission": {
+    "feature": "grant / deny permissions (geolocation, clipboard, notifications)",
+    "effort": "S",
+    "note": "extension mode: chrome.contentSettings may cover part"
+  }
+}

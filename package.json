@@ -3,9 +3,13 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "fixtures": "node fixtures/server.mjs",
-    "test:fixtures": "node --test fixtures/test"
+    "test:fixtures": "node --test fixtures/test",
+    "test:surface": "node --test tools/surface-watch/",
+    "surface": "node tools/surface-watch/bopbop.mjs && node tools/surface-watch/cdp.mjs && node tools/surface-watch/cdt-mcp.mjs && node tools/surface-watch/cic.mjs"
   }
 }

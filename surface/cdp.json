@@ -1,0 +1,1488 @@
+{
+ "domains": {
+  "Accessibility": {
+   "commands": {
+    "disable": "",
+    "enable": "",
+    "getAXNodeAndAncestors": "exp",
+    "getChildAXNodes": "exp",
+    "getFullAXTree": "exp",
+    "getPartialAXTree": "exp",
+    "getRootAXNode": "exp",
+    "queryAXTree": "exp"
+   },
+   "events": {
+    "loadComplete": "exp",
+    "nodesUpdated": "exp"
+   },
+   "ext": true,
+   "flags": "exp"
+  },
+  "Ads": {
+   "commands": {
+    "getAdMetrics": "",
+    "getAdScripts": ""
+   },
+   "events": {},
+   "ext": false,
+   "flags": "exp"
+  },
+  "Animation": {
+   "commands": {
+    "disable": "",
+    "enable": "",
+    "getCurrentTime": "",
+    "getPlaybackRate": "",
+    "releaseAnimations": "",
+    "resolveAnimation": "",
+    "seekAnimations": "",
+    "setPaused": "",
+    "setPlaybackRate": "",
+    "setTiming": ""
+   },
+   "events": {
+    "animationCanceled": "",
+    "animationCreated": "",
+    "animationStarted": "",
+    "animationUpdated": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "Audits": {
+   "commands": {
+    "checkFormsIssues": "",
+    "disable": "",
+    "enable": "",
+    "getEncodedResponse": ""
+   },
+   "events": {
+    "issueAdded": ""
+   },
+   "ext": true,
+   "flags": "exp"
+  },
+  "Autofill": {
+   "commands": {
+    "disable": "",
+    "enable": "",
+    "setAddresses": "",
+    "trigger": ""
+   },
+   "events": {
+    "addressFormFilled": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "BackgroundService": {
+   "commands": {
+    "clearEvents": "",
+    "setRecording": "",
+    "startObserving": "",
+    "stopObserving": ""
+   },
+   "events": {
+    "backgroundServiceEventReceived": "",
+    "recordingStateChanged": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "BluetoothEmulation": {
+   "commands": {
+    "addCharacteristic": "",
+    "addDescriptor": "",
+    "addService": "",
+    "disable": "",
+    "enable": "",
+    "removeCharacteristic": "",
+    "removeDescriptor": "",
+    "removeService": "",
+    "setSimulatedCentralState": "",
+    "simulateAdvertisement": "",
+    "simulateCharacteristicOperationResponse": "",
+    "simulateDescriptorOperationResponse": "",
+    "simulateGATTDisconnection": "",
+    "simulateGATTMtuChange": "",
+    "simulateGATTOperationResponse": "",
+    "simulatePreconnectedPeripheral": ""
+   },
+   "events": {
+    "characteristicOperationReceived": "",
+    "descriptorOperationReceived": "",
+    "gattOperationReceived": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "Browser": {
+   "commands": {
+    "addMockCamera": "exp",
+    "cancelDownload": "exp",
+    "close": "",
+    "crash": "exp",
+    "crashGpuProcess": "exp",
+    "executeBrowserCommand": "exp",
+    "getBrowserCommandLine": "exp",
+    "getGlobalPrivacyControl": "exp",
+    "getHistogram": "exp",
+    "getHistograms": "exp",
+    "getVersion": "",
+    "getWindowBounds": "exp",
+    "getWindowForTarget": "exp",
+    "grantPermissions": "exp,dep",
+    "resetPermissions": "",
+    "setContentsSize": "exp",
+    "setDockTile": "exp",
+    "setDownloadBehavior": "exp",
+    "setGlobalPrivacyControl": "exp",
+    "setPermission": "exp",
+    "setWindowBounds": "exp"
+   },
+   "events": {
+    "downloadProgress": "exp",
+    "downloadWillBegin": "exp"
+   },
+   "ext": false,
+   "flags": ""
+  },
+  "CSS": {
+   "commands": {
+    "addRule": "",
+    "collectClassNames": "",
+    "createStyleSheet": "",
+    "disable": "",
+    "enable": "",
+    "forcePositionTryOption": "",
+    "forcePseudoState": "",
+    "forceStartingStyle": "",
+    "getAnimatedStylesForNode": "exp",
+    "getBackgroundColors": "",
+    "getComputedStyleForNode": "",
+    "getEnvironmentVariables": "exp",
+    "getInlineStylesForNode": "",
+    "getLayersForNode": "exp",
+    "getLocationForSelector": "exp",
+    "getLonghandProperties": "exp",
+    "getMatchedStylesForNode": "",
+    "getMediaQueries": "",
+    "getPlatformFontsForNode": "",
+    "getStyleSheetText": "",
+    "resolveValues": "exp",
+    "setContainerQueryConditionText": "exp",
+    "setContainerQueryText": "exp,dep",
+    "setEffectivePropertyValueForNode": "",
+    "setKeyframeKey": "",
+    "setLocalFontsEnabled": "exp",
+    "setMediaText": "",
+    "setNavigationText": "exp",
+    "setPropertyRulePropertyName": "",
+    "setRuleSelector": "",
+    "setScopeText": "exp",
+    "setStyleSheetText": "",
+    "setStyleTexts": "",
+    "setSupportsText": "exp",
+    "startRuleUsageTracking": "",
+    "stopRuleUsageTracking": "",
+    "takeComputedStyleUpdates": "exp",
+    "takeCoverageDelta": "",
+    "trackComputedStyleUpdates": "exp",
+    "trackComputedStyleUpdatesForNode": "exp"
+   },
+   "events": {
+    "computedStyleUpdated": "exp",
+    "fontsUpdated": "",
+    "mediaQueryResultChanged": "",
+    "styleSheetAdded": "",
+    "styleSheetChanged": "",
+    "styleSheetRemoved": ""
+   },
+   "ext": true,
+   "flags": "exp"
+  },
+  "CacheStorage": {
+   "commands": {
+    "deleteCache": "",
+    "deleteEntry": "",
+    "requestCacheNames": "",
+    "requestCachedResponse": "",
+    "requestEntries": ""
+   },
+   "events": {},
+   "ext": true,
+   "flags": "exp"
+  },
+  "Cast": {
+   "commands": {
+    "disable": "",
+    "enable": "",
+    "setSinkToUse": "",
+    "startDesktopMirroring": "",
+    "startTabMirroring": "",
+    "stopCasting": ""
+   },
+   "events": {
+    "issueUpdated": "",
+    "sinksUpdated": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "Console": {
+   "commands": {
+    "clearMessages": "",
+    "disable": "",
+    "enable": ""
+   },
+   "events": {
+    "messageAdded": ""
+   },
+   "ext": true,
+   "flags": "dep"
+  },
+  "CrashReportContext": {
+   "commands": {
+    "getEntries": ""
+   },
+   "events": {},
+   "ext": false,
+   "flags": "exp"
+  },
+  "DOM": {
+   "commands": {
+    "clearTextMarkers": "exp",
+    "collectClassNamesFromSubtree": "exp",
+    "copyTo": "exp",
+    "describeNode": "",
+    "disable": "",
+    "discardSearchResults": "exp",
+    "enable": "",
+    "focus": "",
+    "forceShowInterest": "exp",
+    "forceShowPopover": "exp",
+    "getAnchorElement": "exp",
+    "getAttributes": "",
+    "getBoxModel": "",
+    "getContainerForNode": "exp",
+    "getContentQuads": "exp",
+    "getDetachedDomNodes": "exp",
+    "getDocument": "",
+    "getElementByRelation": "exp",
+    "getFileInfo": "exp",
+    "getFlattenedDocument": "dep",
+    "getFrameOwner": "exp",
+    "getImplicitAnchorCandidates": "exp",
+    "getNodeForLocation": "",
+    "getNodeStackTraces": "exp",
+    "getNodesForSubtreeByStyle": "exp",
+    "getOuterHTML": "",
+    "getQueryingDescendantsForContainer": "exp",
+    "getRelayoutBoundary": "exp",
+    "getSearchResults": "exp",
+    "getTopLayerElements": "exp",
+    "hideHighlight": "",
+    "highlightNode": "",
+    "highlightRect": "",
+    "markUndoableState": "exp",
+    "moveTo": "",
+    "performSearch": "exp",
+    "pushNodeByPathToFrontend": "exp",
+    "pushNodesByBackendIdsToFrontend": "exp",
+    "querySelector": "",
+    "querySelectorAll": "",
+    "redo": "exp",
+    "removeAttribute": "",
+    "removeNode": "",
+    "requestChildNodes": "",
+    "requestNode": "",
+    "resolveNode": "",
+    "scrollIntoViewIfNeeded": "",
+    "setAttributeValue": "",
+    "setAttributesAsText": "",
+    "setFileInputFiles": "",
+    "setInspectedNode": "exp",
+    "setNodeName": "",
+    "setNodeStackTracesEnabled": "exp",
+    "setNodeValue": "",
+    "setOuterHTML": "",
+    "setTextMarker": "exp",
+    "undo": "exp"
+   },
+   "events": {
+    "adRelatedStateUpdated": "exp",
+    "adoptedStyleSheetsModified": "exp",
+    "affectedByStartingStylesFlagUpdated": "exp",
+    "attributeModified": "",
+    "attributeRemoved": "",
+    "characterDataModified": "",
+    "childNodeCountUpdated": "",
+    "childNodeInserted": "",
+    "childNodeRemoved": "",
+    "distributedNodesUpdated": "exp",
+    "documentUpdated": "",
+    "inlineStyleInvalidated": "exp",
+    "pseudoElementAdded": "exp",
+    "pseudoElementRemoved": "exp",
+    "scrollableFlagUpdated": "exp",
+    "setChildNodes": "",
+    "shadowRootPopped": "exp",
+    "shadowRootPushed": "exp",
+    "topLayerElementsUpdated": "exp"
+   },
+   "ext": true,
+   "flags": ""
+  },
+  "DOMDebugger": {
+   "commands": {
+    "getEventListeners": "",
+    "removeDOMBreakpoint": "",
+    "removeEventListenerBreakpoint": "",
+    "removeInstrumentationBreakpoint": "exp,dep",
+    "removeXHRBreakpoint": "",
+    "setBreakOnCSPViolation": "exp",
+    "setDOMBreakpoint": "",
+    "setEventListenerBreakpoint": "",
+    "setInstrumentationBreakpoint": "exp,dep",
+    "setXHRBreakpoint": ""
+   },
+   "events": {},
+   "ext": true,
+   "flags": ""
+  },
+  "DOMSnapshot": {
+   "commands": {
+    "captureSnapshot": "",
+    "disable": "",
+    "enable": "",
+    "getSnapshot": "dep"
+   },
+   "events": {},
+   "ext": true,
+   "flags": "exp"
+  },
+  "DOMStorage": {
+   "commands": {
+    "clear": "",
+    "disable": "",
+    "enable": "",
+    "getDOMStorageItems": "",
+    "removeDOMStorageItem": "",
+    "setDOMStorageItem": ""
+   },
+   "events": {
+    "domStorageItemAdded": "",
+    "domStorageItemRemoved": "",
+    "domStorageItemUpdated": "",
+    "domStorageItemsCleared": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "Debugger": {
+   "commands": {
+    "continueToLocation": "",
+    "disable": "",
+    "disassembleWasmModule": "exp",
+    "enable": "",
+    "evaluateOnCallFrame": "",
+    "getPossibleBreakpoints": "",
+    "getScopeChain": "exp",
+    "getScriptSource": "",
+    "getStackTrace": "exp",
+    "getWasmBytecode": "dep",
+    "nextWasmDisassemblyChunk": "exp",
+    "pause": "",
+    "pauseOnAsyncCall": "exp,dep",
+    "removeBreakpoint": "",
+    "restartFrame": "",
+    "resume": "",
+    "searchInContent": "",
+    "setAsyncCallStackDepth": "",
+    "setBlackboxExecutionContexts": "exp",
+    "setBlackboxPatterns": "exp",
+    "setBlackboxedRanges": "exp",
+    "setBreakpoint": "",
+    "setBreakpointByUrl": "",
+    "setBreakpointOnFunctionCall": "exp",
+    "setBreakpointsActive": "",
+    "setInstrumentationBreakpoint": "",
+    "setPauseOnExceptions": "",
+    "setReturnValue": "exp",
+    "setScriptSource": "dep",
+    "setSkipAllPauses": "",
+    "setVariableValue": "",
+    "stepInto": "",
+    "stepOut": "",
+    "stepOver": ""
+   },
+   "events": {
+    "breakpointResolved": "dep",
+    "paused": "",
+    "resumed": "",
+    "scriptFailedToParse": "",
+    "scriptParsed": ""
+   },
+   "ext": true,
+   "flags": ""
+  },
+  "DeviceAccess": {
+   "commands": {
+    "cancelPrompt": "",
+    "disable": "",
+    "enable": "",
+    "selectPrompt": ""
+   },
+   "events": {
+    "deviceRequestPrompted": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "DeviceOrientation": {
+   "commands": {
+    "clearDeviceOrientationOverride": "",
+    "setDeviceOrientationOverride": ""
+   },
+   "events": {},
+   "ext": false,
+   "flags": "exp"
+  },
+  "DigitalCredentials": {
+   "commands": {
+    "setVirtualWalletBehavior": ""
+   },
+   "events": {},
+   "ext": false,
+   "flags": "exp"
+  },
+  "Emulation": {
+   "commands": {
+    "addScreen": "exp",
+    "canEmulate": "dep",
+    "clearDeviceMetricsOverride": "",
+    "clearDevicePostureOverride": "exp",
+    "clearDisplayFeaturesOverride": "exp",
+    "clearGeolocationOverride": "",
+    "clearIdleOverride": "",
+    "getOverriddenSensorInformation": "exp",
+    "getScreenInfos": "exp",
+    "removeScreen": "exp",
+    "resetPageScaleFactor": "exp",
+    "setAutoDarkModeOverride": "exp",
+    "setAutomationOverride": "exp",
+    "setCPUPerformanceOverride": "exp",
+    "setCPUThrottlingRate": "",
+    "setDataSaverOverride": "exp",
+    "setDefaultBackgroundColorOverride": "",
+    "setDeviceMetricsOverride": "",
+    "setDevicePostureOverride": "exp",
+    "setDisabledImageTypes": "exp",
+    "setDisplayFeaturesOverride": "exp",
+    "setDocumentCookieDisabled": "exp",
+    "setEmitTouchEventsForMouse": "exp",
+    "setEmulatedMedia": "",
+    "setEmulatedOSTextScale": "",
+    "setEmulatedVisionDeficiency": "",
+    "setFocusEmulationEnabled": "exp",
+    "setGeolocationOverride": "",
+    "setHardwareConcurrencyOverride": "exp",
+    "setIdleOverride": "",
+    "setLocaleOverride": "exp",
+    "setNavigatorOverrides": "exp,dep",
+    "setPageScaleFactor": "exp",
+    "setPressureSourceOverrideEnabled": "exp",
+    "setPressureStateOverride": "exp",
+    "setPrimaryScreen": "exp",
+    "setSafeAreaInsetsOverride": "exp",
+    "setScriptExecutionDisabled": "",
+    "setScrollbarsHidden": "exp",
+    "setSensorOverrideEnabled": "exp",
+    "setSensorOverrideReadings": "exp",
+    "setSmallViewportHeightDifferenceOverride": "exp",
+    "setTimezoneOverride": "",
+    "setTouchEmulationEnabled": "",
+    "setUserAgentOverride": "",
+    "setVirtualTimePolicy": "exp",
+    "setVisibleSize": "exp,dep",
+    "updateScreen": "exp"
+   },
+   "events": {
+    "screenOrientationLockChanged": "exp",
+    "virtualTimeBudgetExpired": "exp"
+   },
+   "ext": true,
+   "flags": ""
+  },
+  "EventBreakpoints": {
+   "commands": {
+    "disable": "",
+    "removeInstrumentationBreakpoint": "",
+    "setInstrumentationBreakpoint": ""
+   },
+   "events": {},
+   "ext": false,
+   "flags": "exp"
+  },
+  "Extensions": {
+   "commands": {
+    "clearStorageItems": "",
+    "getExtensions": "",
+    "getStorageItems": "",
+    "loadUnpacked": "",
+    "removeStorageItems": "",
+    "setStorageItems": "",
+    "triggerAction": "",
+    "uninstall": ""
+   },
+   "events": {},
+   "ext": false,
+   "flags": "exp"
+  },
+  "FedCm": {
+   "commands": {
+    "clickDialogButton": "",
+    "disable": "",
+    "dismissDialog": "",
+    "enable": "",
+    "openUrl": "",
+    "resetCooldown": "",
+    "selectAccount": ""
+   },
+   "events": {
+    "dialogClosed": "",
+    "dialogShown": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "Fetch": {
+   "commands": {
+    "continueRequest": "",
+    "continueResponse": "exp",
+    "continueWithAuth": "",
+    "disable": "",
+    "enable": "",
+    "failRequest": "",
+    "fulfillRequest": "",
+    "getResponseBody": "",
+    "takeResponseBodyAsStream": ""
+   },
+   "events": {
+    "authRequired": "",
+    "requestPaused": ""
+   },
+   "ext": true,
+   "flags": ""
+  },
+  "FileSystem": {
+   "commands": {
+    "getDirectory": ""
+   },
+   "events": {},
+   "ext": false,
+   "flags": "exp"
+  },
+  "FindInPage": {
+   "commands": {
+    "findFirst": "",
+    "findNext": "",
+    "findPrev": "",
+    "stop": ""
+   },
+   "events": {},
+   "ext": false,
+   "flags": "exp"
+  },
+  "HeadlessExperimental": {
+   "commands": {
+    "beginFrame": "",
+    "disable": "dep",
+    "enable": "dep"
+   },
+   "events": {},
+   "ext": false,
+   "flags": "exp"
+  },
+  "HeapProfiler": {
+   "commands": {
+    "addInspectedHeapObject": "",
+    "collectGarbage": "",
+    "disable": "",
+    "enable": "",
+    "getHeapObjectId": "",
+    "getObjectByHeapObjectId": "",
+    "getSamplingProfile": "",
+    "startSampling": "",
+    "startTrackingHeapObjects": "",
+    "stopSampling": "",
+    "stopTrackingHeapObjects": "",
+    "takeHeapSnapshot": ""
+   },
+   "events": {
+    "addHeapSnapshotChunk": "",
+    "heapStatsUpdate": "",
+    "lastSeenObjectId": "",
+    "reportHeapSnapshotProgress": "",
+    "resetProfiles": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "IO": {
+   "commands": {
+    "close": "",
+    "read": "",
+    "resolveBlob": "dep"
+   },
+   "events": {},
+   "ext": true,
+   "flags": ""
+  },
+  "IndexedDB": {
+   "commands": {
+    "clearObjectStore": "",
+    "deleteDatabase": "",
+    "deleteObjectStoreEntries": "",
+    "disable": "",
+    "enable": "",
+    "getMetadata": "",
+    "requestData": "",
+    "requestDatabase": "",
+    "requestDatabaseNames": ""
+   },
+   "events": {},
+   "ext": false,
+   "flags": "exp"
+  },
+  "Input": {
+   "commands": {
+    "cancelDragging": "",
+    "dispatchDragEvent": "exp",
+    "dispatchKeyEvent": "",
+    "dispatchMouseEvent": "",
+    "dispatchTouchEvent": "",
+    "emulateTouchFromMouseEvent": "exp",
+    "imeSetComposition": "exp",
+    "insertText": "exp",
+    "setIgnoreInputEvents": "",
+    "setInterceptDrags": "exp",
+    "synthesizePinchGesture": "exp",
+    "synthesizeScrollGesture": "exp",
+    "synthesizeTapGesture": "exp"
+   },
+   "events": {
+    "dragIntercepted": "exp"
+   },
+   "ext": true,
+   "flags": ""
+  },
+  "Inspector": {
+   "commands": {
+    "disable": "",
+    "enable": ""
+   },
+   "events": {
+    "detached": "",
+    "targetCrashed": "",
+    "targetReloadedAfterCrash": "",
+    "workerScriptLoaded": "exp"
+   },
+   "ext": true,
+   "flags": "exp"
+  },
+  "LayerTree": {
+   "commands": {
+    "compositingReasons": "",
+    "disable": "",
+    "enable": "",
+    "loadSnapshot": "",
+    "makeSnapshot": "",
+    "profileSnapshot": "",
+    "releaseSnapshot": "",
+    "replaySnapshot": "",
+    "snapshotCommandLog": ""
+   },
+   "events": {
+    "layerPainted": "",
+    "layerTreeDidChange": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "Log": {
+   "commands": {
+    "clear": "",
+    "disable": "",
+    "enable": "",
+    "startViolationsReport": "",
+    "stopViolationsReport": ""
+   },
+   "events": {
+    "entryAdded": ""
+   },
+   "ext": true,
+   "flags": ""
+  },
+  "Media": {
+   "commands": {
+    "disable": "",
+    "enable": ""
+   },
+   "events": {
+    "playerCreated": "",
+    "playerErrorsRaised": "",
+    "playerEventsAdded": "",
+    "playerMessagesLogged": "",
+    "playerPropertiesChanged": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "Memory": {
+   "commands": {
+    "forciblyPurgeJavaScriptMemory": "",
+    "getAllTimeSamplingProfile": "",
+    "getBrowserSamplingProfile": "",
+    "getDOMCounters": "",
+    "getDOMCountersForLeakDetection": "",
+    "getSamplingProfile": "",
+    "prepareForLeakDetection": "",
+    "setPressureNotificationsSuppressed": "",
+    "simulatePressureNotification": "",
+    "startSampling": "",
+    "stopSampling": ""
+   },
+   "events": {},
+   "ext": false,
+   "flags": "exp"
+  },
+  "Network": {
+   "commands": {
+    "canClearBrowserCache": "dep",
+    "canClearBrowserCookies": "dep",
+    "canEmulateNetworkConditions": "dep",
+    "clearBrowserCache": "",
+    "clearBrowserCookies": "",
+    "configureDurableMessages": "exp",
+    "deleteCookies": "",
+    "deleteDeviceBoundSession": "exp",
+    "disable": "",
+    "emulateNetworkConditions": "dep",
+    "emulateNetworkConditionsByRule": "exp",
+    "enable": "",
+    "enableDeviceBoundSessions": "exp",
+    "enableReportingApi": "exp",
+    "fetchSchemefulSite": "exp",
+    "getAllCookies": "dep",
+    "getCertificate": "exp",
+    "getCookies": "",
+    "getRequestPostData": "",
+    "getResponseBody": "",
+    "getSecurityIsolationStatus": "exp",
+    "loadNetworkResource": "exp",
+    "overrideNetworkState": "exp",
+    "replayXHR": "exp",
+    "searchInResponseBody": "exp",
+    "setAttachDebugStack": "exp",
+    "setBlockedURLs": "exp",
+    "setBypassServiceWorker": "",
+    "setCacheDisabled": "",
+    "setCookie": "",
+    "setCookieControls": "exp",
+    "setCookies": "",
+    "setExtraHTTPHeaders": "",
+    "setUserAgentOverride": "",
+    "streamResourceContent": "exp"
+   },
+   "events": {
+    "dataReceived": "",
+    "deviceBoundSessionEventOccurred": "exp",
+    "deviceBoundSessionsAdded": "exp",
+    "directTCPSocketAborted": "exp",
+    "directTCPSocketChunkReceived": "exp",
+    "directTCPSocketChunkSent": "exp",
+    "directTCPSocketClosed": "exp",
+    "directTCPSocketCreated": "exp",
+    "directTCPSocketOpened": "exp",
+    "directUDPSocketAborted": "exp",
+    "directUDPSocketChunkReceived": "exp",
+    "directUDPSocketChunkSent": "exp",
+    "directUDPSocketClosed": "exp",
+    "directUDPSocketCreated": "exp",
+    "directUDPSocketJoinedMulticastGroup": "exp",
+    "directUDPSocketLeftMulticastGroup": "exp",
+    "directUDPSocketOpened": "exp",
+    "eventSourceMessageReceived": "",
+    "loadingFailed": "",
+    "loadingFinished": "",
+    "policyUpdated": "exp",
+    "reportingApiEndpointsChangedForOrigin": "exp",
+    "reportingApiReportAdded": "exp",
+    "reportingApiReportUpdated": "exp",
+    "requestServedFromCache": "",
+    "requestWillBeSent": "",
+    "requestWillBeSentExtraInfo": "exp",
+    "resourceChangedPriority": "exp",
+    "responseReceived": "",
+    "responseReceivedEarlyHints": "exp",
+    "responseReceivedExtraInfo": "exp",
+    "signedExchangeReceived": "exp",
+    "trustTokenOperationDone": "exp",
+    "webSocketClosed": "",
+    "webSocketCreated": "",
+    "webSocketFrameError": "",
+    "webSocketFrameReceived": "",
+    "webSocketFrameSent": "",
+    "webSocketHandshakeResponseReceived": "",
+    "webSocketWillSendHandshakeRequest": "",
+    "webTransportClosed": "",
+    "webTransportConnectionEstablished": "",
+    "webTransportCreated": ""
+   },
+   "ext": true,
+   "flags": ""
+  },
+  "Overlay": {
+   "commands": {
+    "disable": "",
+    "enable": "",
+    "getGridHighlightObjectsForTest": "",
+    "getHighlightObjectForTest": "",
+    "getSourceOrderHighlightObjectForTest": "",
+    "hideHighlight": "",
+    "highlightFrame": "dep",
+    "highlightNode": "",
+    "highlightQuad": "",
+    "highlightRect": "",
+    "highlightSourceOrder": "",
+    "setInspectMode": "",
+    "setPausedInDebuggerMessage": "",
+    "setShowAdHighlights": "",
+    "setShowContainerQueryOverlays": "",
+    "setShowDebugBorders": "",
+    "setShowDisplayCutout": "",
+    "setShowFPSCounter": "",
+    "setShowFlexOverlays": "",
+    "setShowGridOverlays": "",
+    "setShowHinge": "",
+    "setShowHitTestBorders": "dep",
+    "setShowInspectedElementAnchor": "",
+    "setShowIsolatedElements": "",
+    "setShowLayoutShiftRegions": "",
+    "setShowPaintRects": "",
+    "setShowScrollBottleneckRects": "",
+    "setShowScrollSnapOverlays": "",
+    "setShowViewportSizeOnResize": "",
+    "setShowWebVitals": "dep",
+    "setShowWindowControlsOverlay": ""
+   },
+   "events": {
+    "inspectModeCanceled": "",
+    "inspectNodeRequested": "",
+    "inspectPanelShowRequested": "",
+    "inspectedElementWindowRestored": "",
+    "nodeHighlightRequested": "",
+    "screenshotRequested": ""
+   },
+   "ext": true,
+   "flags": "exp"
+  },
+  "PWA": {
+   "commands": {
+    "changeAppUserSettings": "",
+    "getOsAppState": "",
+    "install": "",
+    "launch": "",
+    "launchFilesInApp": "",
+    "openCurrentPageInApp": "",
+    "uninstall": ""
+   },
+   "events": {},
+   "ext": false,
+   "flags": "exp"
+  },
+  "Page": {
+   "commands": {
+    "addCompilationCache": "exp",
+    "addScriptToEvaluateOnLoad": "exp,dep",
+    "addScriptToEvaluateOnNewDocument": "",
+    "bringToFront": "",
+    "captureScreenshot": "",
+    "captureSnapshot": "exp",
+    "clearCompilationCache": "exp",
+    "clearDeviceMetricsOverride": "exp,dep",
+    "clearDeviceOrientationOverride": "exp,dep",
+    "clearGeolocationOverride": "dep",
+    "close": "",
+    "crash": "exp",
+    "createIsolatedWorld": "",
+    "deleteCookie": "exp,dep",
+    "disable": "",
+    "enable": "",
+    "generateTestReport": "exp",
+    "getAdScriptAncestry": "exp",
+    "getAnnotatedPageContent": "exp",
+    "getAppId": "exp",
+    "getAppManifest": "",
+    "getFrameTree": "",
+    "getInstallabilityErrors": "exp",
+    "getLayoutMetrics": "",
+    "getManifestIcons": "exp,dep",
+    "getNavigationHistory": "",
+    "getOriginTrials": "exp",
+    "getPermissionsPolicyState": "exp",
+    "getResourceContent": "exp",
+    "getResourceTree": "exp",
+    "getSiblingSubApps": "exp",
+    "getSpellCheckCustomDictionary": "exp",
+    "getSubApps": "exp",
+    "handleJavaScriptDialog": "",
+    "navigate": "",
+    "navigateToHistoryEntry": "",
+    "printToPDF": "",
+    "produceCompilationCache": "exp",
+    "reload": "",
+    "removeScriptToEvaluateOnLoad": "exp,dep",
+    "removeScriptToEvaluateOnNewDocument": "",
+    "resetNavigationHistory": "",
+    "screencastFrameAck": "exp",
+    "searchInResource": "exp",
+    "setAdBlockingEnabled": "exp",
+    "setBypassCSP": "",
+    "setDeviceMetricsOverride": "exp,dep",
+    "setDeviceOrientationOverride": "exp,dep",
+    "setDocumentContent": "",
+    "setDownloadBehavior": "exp,dep",
+    "setFontFamilies": "exp",
+    "setFontSizes": "exp",
+    "setGeolocationOverride": "dep",
+    "setInputVisualization": "exp",
+    "setInterceptFileChooserDialog": "",
+    "setLifecycleEventsEnabled": "",
+    "setPrerenderingAllowed": "exp",
+    "setRPHRegistrationMode": "exp",
+    "setSPCTransactionMode": "exp",
+    "setTouchEmulationEnabled": "exp,dep",
+    "setWebLifecycleState": "exp",
+    "startScreenRecording": "exp",
+    "startScreencast": "exp",
+    "stopLoading": "",
+    "stopScreenRecording": "exp",
+    "stopScreencast": "exp",
+    "waitForDebugger": "exp"
+   },
+   "events": {
+    "backForwardCacheNotUsed": "exp",
+    "compilationCacheProduced": "exp",
+    "documentOpened": "exp",
+    "domContentEventFired": "",
+    "downloadProgress": "exp,dep",
+    "downloadWillBegin": "exp,dep",
+    "fileChooserOpened": "",
+    "frameAttached": "",
+    "frameClearedScheduledNavigation": "dep",
+    "frameDetached": "",
+    "frameNavigated": "",
+    "frameRequestedNavigation": "exp",
+    "frameResized": "exp",
+    "frameScheduledNavigation": "dep",
+    "frameStartedLoading": "exp",
+    "frameStartedNavigating": "exp",
+    "frameStoppedLoading": "exp",
+    "frameSubtreeWillBeDetached": "exp",
+    "interstitialHidden": "",
+    "interstitialShown": "",
+    "javascriptDialogClosed": "",
+    "javascriptDialogOpening": "",
+    "lifecycleEvent": "",
+    "loadEventFired": "",
+    "navigatedWithinDocument": "exp",
+    "screencastFrame": "exp",
+    "screencastVisibilityChanged": "exp",
+    "windowOpen": ""
+   },
+   "ext": true,
+   "flags": ""
+  },
+  "Performance": {
+   "commands": {
+    "disable": "",
+    "enable": "",
+    "getMetrics": "",
+    "setTimeDomain": "exp,dep"
+   },
+   "events": {
+    "metrics": ""
+   },
+   "ext": true,
+   "flags": ""
+  },
+  "PerformanceTimeline": {
+   "commands": {
+    "enable": ""
+   },
+   "events": {
+    "timelineEventAdded": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "Preload": {
+   "commands": {
+    "disable": "",
+    "enable": ""
+   },
+   "events": {
+    "prefetchStatusUpdated": "",
+    "preloadEnabledStateUpdated": "",
+    "preloadingAttemptSourcesUpdated": "",
+    "prerenderStatusUpdated": "",
+    "ruleSetRemoved": "",
+    "ruleSetUpdated": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "Profiler": {
+   "commands": {
+    "disable": "",
+    "enable": "",
+    "getBestEffortCoverage": "",
+    "setSamplingInterval": "",
+    "start": "",
+    "startPreciseCoverage": "",
+    "stop": "",
+    "stopPreciseCoverage": "",
+    "takePreciseCoverage": ""
+   },
+   "events": {
+    "consoleProfileFinished": "",
+    "consoleProfileStarted": "",
+    "preciseCoverageDeltaUpdate": "exp"
+   },
+   "ext": false,
+   "flags": ""
+  },
+  "Runtime": {
+   "commands": {
+    "addBinding": "",
+    "awaitPromise": "",
+    "callFunctionOn": "",
+    "compileScript": "",
+    "disable": "",
+    "discardConsoleEntries": "",
+    "enable": "",
+    "evaluate": "",
+    "getExceptionDetails": "exp",
+    "getHeapUsage": "exp",
+    "getIsolateId": "exp",
+    "getProperties": "",
+    "globalLexicalScopeNames": "",
+    "queryObjects": "",
+    "releaseObject": "",
+    "releaseObjectGroup": "",
+    "removeBinding": "",
+    "runIfWaitingForDebugger": "",
+    "runScript": "",
+    "setAsyncCallStackDepth": "",
+    "setCustomObjectFormatterEnabled": "exp",
+    "setMaxCallStackSizeToCapture": "exp",
+    "terminateExecution": "exp"
+   },
+   "events": {
+    "bindingCalled": "exp",
+    "consoleAPICalled": "",
+    "exceptionRevoked": "",
+    "exceptionThrown": "",
+    "executionContextCreated": "",
+    "executionContextDestroyed": "",
+    "executionContextsCleared": "",
+    "inspectRequested": ""
+   },
+   "ext": true,
+   "flags": ""
+  },
+  "Schema": {
+   "commands": {
+    "getDomains": ""
+   },
+   "events": {},
+   "ext": false,
+   "flags": "dep"
+  },
+  "Security": {
+   "commands": {
+    "disable": "",
+    "enable": "",
+    "handleCertificateError": "dep",
+    "setIgnoreCertificateErrors": "",
+    "setOverrideCertificateErrors": "dep"
+   },
+   "events": {
+    "certificateError": "dep",
+    "securityStateChanged": "dep",
+    "visibleSecurityStateChanged": "exp"
+   },
+   "ext": false,
+   "flags": ""
+  },
+  "ServiceWorker": {
+   "commands": {
+    "deliverPushMessage": "",
+    "disable": "",
+    "dispatchPeriodicSyncEvent": "",
+    "dispatchSyncEvent": "",
+    "enable": "",
+    "setForceUpdateOnPageLoad": "",
+    "skipWaiting": "",
+    "startWorker": "",
+    "stopAllWorkers": "",
+    "stopWorker": "",
+    "unregister": "",
+    "updateRegistration": ""
+   },
+   "events": {
+    "workerErrorReported": "",
+    "workerRegistrationUpdated": "",
+    "workerVersionUpdated": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "SmartCardEmulation": {
+   "commands": {
+    "disable": "",
+    "enable": "",
+    "reportBeginTransactionResult": "",
+    "reportConnectResult": "",
+    "reportDataResult": "",
+    "reportError": "",
+    "reportEstablishContextResult": "",
+    "reportGetStatusChangeResult": "",
+    "reportListReadersResult": "",
+    "reportPlainResult": "",
+    "reportReleaseContextResult": "",
+    "reportStatusResult": ""
+   },
+   "events": {
+    "beginTransactionRequested": "",
+    "cancelRequested": "",
+    "connectRequested": "",
+    "controlRequested": "",
+    "disconnectRequested": "",
+    "endTransactionRequested": "",
+    "establishContextRequested": "",
+    "getAttribRequested": "",
+    "getStatusChangeRequested": "",
+    "listReadersRequested": "",
+    "releaseContextRequested": "",
+    "setAttribRequested": "",
+    "statusRequested": "",
+    "transmitRequested": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "Storage": {
+   "commands": {
+    "clearCookies": "",
+    "clearDataForOrigin": "",
+    "clearDataForStorageKey": "",
+    "clearPrivateVerificationTokens": "exp",
+    "clearTrustTokens": "exp",
+    "deletePrivateVerificationToken": "exp",
+    "deleteStorageBucket": "exp",
+    "getCookies": "",
+    "getPrivateVerificationTokens": "exp",
+    "getPrivateVerificationTokensIssuerConfigs": "exp",
+    "getStorageKey": "exp",
+    "getStorageKeyForFrame": "dep",
+    "getTrustTokens": "exp",
+    "getUsageAndQuota": "",
+    "overrideQuotaForOrigin": "exp",
+    "runBounceTrackingMitigations": "exp",
+    "setCookies": "",
+    "setPrivateVerificationTokensTracking": "exp",
+    "setStorageBucketTracking": "exp",
+    "trackCacheStorageForOrigin": "",
+    "trackCacheStorageForStorageKey": "",
+    "trackIndexedDBForOrigin": "",
+    "trackIndexedDBForStorageKey": "",
+    "untrackCacheStorageForOrigin": "",
+    "untrackCacheStorageForStorageKey": "",
+    "untrackIndexedDBForOrigin": "",
+    "untrackIndexedDBForStorageKey": ""
+   },
+   "events": {
+    "cacheStorageContentUpdated": "",
+    "cacheStorageListUpdated": "",
+    "indexedDBContentUpdated": "",
+    "indexedDBListUpdated": "",
+    "privateVerificationTokensUpdated": "exp",
+    "storageBucketCreatedOrUpdated": "",
+    "storageBucketDeleted": ""
+   },
+   "ext": true,
+   "flags": "exp"
+  },
+  "SystemInfo": {
+   "commands": {
+    "getFeatureState": "",
+    "getInfo": "",
+    "getProcessInfo": ""
+   },
+   "events": {},
+   "ext": false,
+   "flags": "exp"
+  },
+  "Target": {
+   "commands": {
+    "activateTarget": "",
+    "attachToBrowserTarget": "exp",
+    "attachToTarget": "",
+    "autoAttachRelated": "exp",
+    "closeTarget": "",
+    "createBrowserContext": "",
+    "createTarget": "",
+    "detachFromTarget": "",
+    "disposeBrowserContext": "",
+    "exposeDevToolsProtocol": "exp",
+    "getBrowserContexts": "",
+    "getDevToolsTarget": "exp",
+    "getTargetInfo": "exp",
+    "getTargets": "",
+    "loadTarget": "exp",
+    "openDevTools": "exp",
+    "sendMessageToTarget": "dep",
+    "setAutoAttach": "",
+    "setDiscoverTargets": "",
+    "setRemoteLocations": "exp"
+   },
+   "events": {
+    "attachedToTarget": "exp",
+    "detachedFromTarget": "exp",
+    "receivedMessageFromTarget": "",
+    "targetCrashed": "",
+    "targetCreated": "",
+    "targetDestroyed": "",
+    "targetInfoChanged": ""
+   },
+   "ext": true,
+   "flags": ""
+  },
+  "Tethering": {
+   "commands": {
+    "bind": "",
+    "unbind": ""
+   },
+   "events": {
+    "accepted": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  },
+  "Tracing": {
+   "commands": {
+    "clone": "exp",
+    "end": "",
+    "flush": "exp",
+    "getCategories": "exp",
+    "getTrackEventDescriptor": "exp",
+    "recordClockSyncMarker": "exp",
+    "requestMemoryDump": "exp",
+    "start": ""
+   },
+   "events": {
+    "bufferUsage": "exp",
+    "dataCollected": "exp",
+    "tracingComplete": ""
+   },
+   "ext": true,
+   "flags": ""
+  },
+  "WebAudio": {
+   "commands": {
+    "disable": "",
+    "enable": "",
+    "getRealtimeData": ""
+   },
+   "events": {
+    "audioListenerCreated": "",
+    "audioListenerWillBeDestroyed": "",
+    "audioNodeCreated": "",
+    "audioNodeWillBeDestroyed": "",
+    "audioParamCreated": "",
+    "audioParamWillBeDestroyed": "",
+    "contextChanged": "",
+    "contextCreated": "",
+    "contextWillBeDestroyed": "",
+    "nodeParamConnected": "",
+    "nodeParamDisconnected": "",
+    "nodesConnected": "",
+    "nodesDisconnected": ""
+   },
+   "ext": true,
+   "flags": "exp"
+  },
+  "WebAuthn": {
+   "commands": {
+    "addCredential": "",
+    "addVirtualAuthenticator": "",
+    "clearCredentials": "",
+    "disable": "",
+    "enable": "",
+    "getCredential": "",
+    "getCredentials": "",
+    "removeCredential": "",
+    "removeVirtualAuthenticator": "",
+    "setAutomaticPresenceSimulation": "",
+    "setCredentialProperties": "",
+    "setResponseOverrideBits": "",
+    "setUserVerified": ""
+   },
+   "events": {
+    "credentialAdded": "",
+    "credentialAsserted": "",
+    "credentialDeleted": "",
+    "credentialUpdated": ""
+   },
+   "ext": true,
+   "flags": "exp"
+  },
+  "WebMCP": {
+   "commands": {
+    "cancelInvocation": "",
+    "disable": "",
+    "enable": "",
+    "invokeTool": ""
+   },
+   "events": {
+    "toolInvoked": "",
+    "toolResponded": "",
+    "toolsAdded": "",
+    "toolsRemoved": ""
+   },
+   "ext": false,
+   "flags": "exp"
+  }
+ },
+ "extensionDomains": [
+  "Accessibility",
+  "Audits",
+  "CacheStorage",
+  "Console",
+  "CSS",
+  "Database",
+  "Debugger",
+  "DOM",
+  "DOMDebugger",
+  "DOMSnapshot",
+  "Emulation",
+  "Fetch",
+  "IO",
+  "Input",
+  "Inspector",
+  "Log",
+  "Network",
+  "Overlay",
+  "Page",
+  "Performance",
+  "Runtime",
+  "Storage",
+  "Target",
+  "Tracing",
+  "WebAudio",
+  "WebAuthn"
+ ],
+ "extensionDomainsSource": "https://developer.chrome.com/docs/extensions/reference/api/debugger",
+ "sha": "92e334902298a882e550a97683f18ec3c8a5d664",
+ "source": "https://github.com/ChromeDevTools/devtools-protocol/tree/92e334902298a882e550a97683f18ec3c8a5d664/json",
+ "used": [
+  "Browser.downloadProgress",
+  "Browser.downloadWillBegin",
+  "Browser.getWindowForTarget",
+  "Browser.setDownloadBehavior",
+  "Browser.setWindowBounds",
+  "DOM.describeNode",
+  "DOM.getBoxModel",
+  "DOM.getFrameOwner",
+  "DOM.scrollIntoViewIfNeeded",
+  "DOM.setFileInputFiles",
+  "Emulation.clearDeviceMetricsOverride",
+  "Emulation.setCPUThrottlingRate",
+  "Emulation.setDeviceMetricsOverride",
+  "Emulation.setEmulatedMedia",
+  "Emulation.setFocusEmulationEnabled",
+  "Emulation.setTouchEmulationEnabled",
+  "Emulation.setUserAgentOverride",
+  "Fetch.continueRequest",
+  "Fetch.enable",
+  "Fetch.failRequest",
+  "Fetch.requestPaused",
+  "Input.dispatchDragEvent",
+  "Input.dispatchKeyEvent",
+  "Input.dispatchMouseEvent",
+  "Input.dragIntercepted",
+  "Input.insertText",
+  "Input.setInterceptDrags",
+  "Log.enable",
+  "Log.entryAdded",
+  "Network.emulateNetworkConditions",
+  "Network.enable",
+  "Network.getCookies",
+  "Network.getResponseBody",
+  "Network.loadingFailed",
+  "Network.loadingFinished",
+  "Network.requestWillBeSent",
+  "Network.requestWillBeSentExtraInfo",
+  "Network.responseReceived",
+  "Network.responseReceivedExtraInfo",
+  "Page.addScriptToEvaluateOnNewDocument",
+  "Page.bringToFront",
+  "Page.captureScreenshot",
+  "Page.createIsolatedWorld",
+  "Page.domContentEventFired",
+  "Page.downloadWillBegin",
+  "Page.enable",
+  "Page.frameAttached",
+  "Page.frameDetached",
+  "Page.frameNavigated",
+  "Page.getFrameTree",
+  "Page.getLayoutMetrics",
+  "Page.getNavigationHistory",
+  "Page.handleJavaScriptDialog",
+  "Page.javascriptDialogOpening",
+  "Page.navigate",
+  "Page.navigateToHistoryEntry",
+  "Page.reload",
+  "Page.removeScriptToEvaluateOnNewDocument",
+  "Page.windowOpen",
+  "Performance.enable",
+  "Performance.getMetrics",
+  "Runtime.callFunctionOn",
+  "Runtime.consoleAPICalled",
+  "Runtime.enable",
+  "Runtime.evaluate",
+  "Runtime.exceptionThrown",
+  "Runtime.executionContextCreated",
+  "Runtime.executionContextDestroyed",
+  "Runtime.executionContextsCleared",
+  "Runtime.releaseObject",
+  "Runtime.runIfWaitingForDebugger",
+  "Target.activateTarget",
+  "Target.attachToTarget",
+  "Target.attachedToTarget",
+  "Target.closeTarget",
+  "Target.createTarget",
+  "Target.detachFromTarget",
+  "Target.detachedFromTarget",
+  "Target.getTargets",
+  "Target.setAutoAttach",
+  "Target.setDiscoverTargets",
+  "Target.targetCreated",
+  "Target.targetDestroyed",
+  "Target.targetInfoChanged"
+ ],
+ "version": "0.0.1761130"
+}

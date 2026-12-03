@@ -1,0 +1,157 @@
+{
+ "source": "prototype/src/server.ts buildServer(), MCP tools/list",
+ "tools": {
+  "act": {
+   "params": {
+    "snapshot": "enum(diff|full|interactive|none)",
+    "steps": "object[]!",
+    "tab": "string"
+   }
+  },
+  "console": {
+   "params": {
+    "clear": "boolean",
+    "level": "enum(debug|log|warn|error)",
+    "limit": "number",
+    "pattern": "string",
+    "tab": "string"
+   }
+  },
+  "emulate": {
+   "params": {
+    "colorScheme": "enum(light|dark)",
+    "cpu": "number",
+    "device": "string",
+    "deviceScaleFactor": "number",
+    "height": "number",
+    "mobile": "boolean",
+    "network": "string",
+    "reducedMotion": "enum(reduce|no-preference)",
+    "reset": "boolean",
+    "tab": "string",
+    "width": "number",
+    "window": "boolean"
+   }
+  },
+  "eval": {
+   "params": {
+    "expression": "string!",
+    "frame": "string",
+    "maxChars": "number",
+    "ref": "string",
+    "snapshot": "enum(none|diff|full)",
+    "tab": "string",
+    "timeout": "number"
+   }
+  },
+  "extract": {
+   "params": {
+    "fields": "object",
+    "maxRows": "number",
+    "ref": "string",
+    "selector": "string",
+    "tab": "string"
+   }
+  },
+  "fetch": {
+   "params": {
+    "body": "string",
+    "fields": "object",
+    "headers": "object",
+    "maxChars": "number",
+    "maxRows": "number",
+    "method": "string",
+    "selector": "string",
+    "tab": "string",
+    "timeout": "number",
+    "url": "string!"
+   }
+  },
+  "navigate": {
+   "params": {
+    "snapshot": "enum(full|interactive|none)",
+    "tab": "string",
+    "url": "string!"
+   }
+  },
+  "network": {
+   "params": {
+    "all": "boolean",
+    "cookies": "boolean",
+    "failed": "boolean",
+    "har": "string",
+    "id": "string",
+    "limit": "number",
+    "maxChars": "number",
+    "method": "string",
+    "pattern": "string",
+    "status": "string",
+    "tab": "string",
+    "type": "string"
+   }
+  },
+  "perf": {
+   "params": {
+    "tab": "string",
+    "top": "number"
+   }
+  },
+  "read": {
+   "params": {
+    "format": "enum(text|markdown)",
+    "maxChars": "number",
+    "offset": "number",
+    "ref": "string",
+    "tab": "string"
+   }
+  },
+  "screenshot": {
+   "params": {
+    "clip": "object",
+    "fullPage": "boolean",
+    "marks": "boolean",
+    "padding": "number",
+    "quality": "number",
+    "ref": "string",
+    "scale": "enum(fit|full)",
+    "tab": "string"
+   }
+  },
+  "snapshot": {
+   "params": {
+    "maxChars": "number",
+    "mode": "enum(full|interactive)",
+    "ref": "string",
+    "scope": "string",
+    "search": "string",
+    "tab": "string",
+    "viewport": "boolean"
+   }
+  },
+  "tabs": {
+   "params": {
+    "action": "enum(list|new|select|close|duplicate|label|request)",
+    "all": "boolean",
+    "color": "enum(grey|blue|red|yellow|green|pink|purple|cyan|orange)",
+    "label": "string",
+    "match": "string",
+    "reason": "string",
+    "snapshot": "enum(full|interactive|none)",
+    "tab": "string",
+    "url": "string"
+   }
+  },
+  "wait": {
+   "params": {
+    "gone": "string",
+    "ref": "string",
+    "snapshot": "boolean",
+    "tab": "string",
+    "text": "string",
+    "timeout": "number",
+    "url": "string"
+   }
+  }
+ },
+ "version": "0.4.0"
+}
