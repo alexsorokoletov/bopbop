@@ -331,6 +331,13 @@ class Session {
         this.attached.add(tabId);
         return { sessionId: tabSession(tabId) };
       }
+      case 'Target.detachFromTarget': {
+        // The server lets go of an idle tab (the yellow infobar goes away); it attaches again on its next command.
+        const tabId = this.own(params.targetId);
+        for (const [sid, t] of this.childSession) if (t === tabId) this.childSession.delete(sid);
+        if (this.attached.delete(tabId)) await chrome.debugger.detach({ tabId }).catch(() => {});
+        return {};
+      }
       default:
         throw new Error(`${method} is not supported by the extension relay`);
     }

@@ -3,7 +3,7 @@
 // Rule: every state the page shows has a LEASE. This driver renews it every second while the server is alive
 // and the state is true; when renewals stop (server killed, link dropped), the page calms down and removes the
 // overlay by itself. Messages like cancel/clear only make that faster.
-import { outsideCall } from './call.ts';
+import { inBackground, outsideCall } from './call.ts';
 
 export type OverlayMode = 'full' | 'cursor' | 'off';
 
@@ -169,6 +169,11 @@ export class Overlay {
     if (!this.on) await this.#endAll({ t: 'off' });
   }
 
+  /** Idle detach is about to release the tab's debugger: end its overlay now ("Paused · idle"), not by a lost lease. */
+  async release(tab: OverlayTab) {
+    if (this.#live.delete(tab)) await this.#send(tab, { t: 'ev', state: 'idle' }, false, 1000);
+  }
+
   /** Stops the heartbeat and forgets the tabs; pages remove their overlays when the lease runs out. */
   stop() {
     clearInterval(this.#timer);
@@ -221,7 +226,8 @@ export class Overlay {
 
   /** One message; never throws. maxMs: stop waiting for the page after that long (it may be stalled). */
   async #send(tab: OverlayTab, msg: Record<string, unknown>, install = false, maxMs = 0) {
-    const sent = outsideCall(() => tab.ov(msg, install)).catch(() => undefined);
+    // background: the heartbeat is not agent activity, so it does not keep the tab's debugger attached (idle detach)
+    const sent = outsideCall(() => inBackground(() => tab.ov(msg, install))).catch(() => undefined);
     if (!maxMs) return sent;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), maxMs)));
