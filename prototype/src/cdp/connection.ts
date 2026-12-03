@@ -22,7 +22,7 @@ const isRelease = (method: string, params: Json) =>
 
 export class CDPConnection {
   #nextId = 1;
-  #pending = new Map<number, { resolve: (v: Json) => void; reject: (e: Error) => void; method: string }>();
+  #pending = new Map<number, { resolve: (v: Json) => void; reject: (e: Error) => void; method: string; at: number }>();
   #listeners = new Map<string, Set<Listener>>(); // `${sessionId}|${method}` -> Set<fn>
   #closed = false;
   transport: Transport;
@@ -38,6 +38,17 @@ export class CDPConnection {
     });
   }
 
+  /** Called on each command sent and each reply (idle detach measures quiet time from these). */
+  onActivity: (() => void) | null = null;
+
+  /** Commands sent in the last maxAgeMs that wait for their reply. Older ones count as abandoned: Chrome may never
+   *  answer some (Page.createIsolatedWorld for a blocked frame), and their callers stopped waiting long ago. */
+  pendingSince(maxAgeMs: number) {
+    let n = 0;
+    for (const p of this.#pending.values()) if (Date.now() - p.at < maxAgeMs) n++;
+    return n;
+  }
+
   get closed() {
     return this.#closed;
   }
@@ -51,8 +62,9 @@ export class CDPConnection {
     const msg: Json = { id, method, params };
     if (sessionId) msg.sessionId = sessionId;
     const reply = new Promise<Json>((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject, method });
+      this.#pending.set(id, { resolve, reject, method, at: Date.now() });
       this.transport.send(JSON.stringify(msg));
+      this.onActivity?.();
     });
     // a reply that comes after the call's deadline is refused too, so the late call writes no shared state.
     // Input is the exception: it already reached the page, and the caller must know so that it releases it.
@@ -100,6 +112,7 @@ export class CDPConnection {
       const p = this.#pending.get(msg.id);
       if (!p) return;
       this.#pending.delete(msg.id);
+      this.onActivity?.();
       if (msg.error) {
         const err = new CDPError(`${p.method}: ${msg.error.message}`);
         err.code = msg.error.code;

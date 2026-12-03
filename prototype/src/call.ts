@@ -4,7 +4,24 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 const store = new AsyncLocalStorage<{ expired: boolean }>();
 
-export const runCall = <T>(state: { expired: boolean }, fn: () => T): T => store.run(state, fn);
+const running = new Set<{ expired: boolean }>();
+/** Tool calls in progress that have not passed their deadline (idle detach waits until there are none). A call
+ *  past its deadline counts no more: its command may never be answered, and the agent already got an error. */
+export const callsRunning = () => [...running].filter((s) => !s.expired).length;
+
+export function runCall<T>(state: { expired: boolean }, fn: () => T): T {
+  running.add(state);
+  let r: T;
+  try {
+    r = store.run(state, fn);
+  } catch (e) {
+    running.delete(state);
+    throw e;
+  }
+  if (r instanceof Promise) r.finally(() => running.delete(state)).catch(() => {});
+  else running.delete(state);
+  return r;
+}
 
 /** True when the running tool call has passed its deadline. */
 export const callExpired = (): boolean => store.getStore()?.expired === true;

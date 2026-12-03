@@ -6,6 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { buildServer } from '../../src/server.ts';
+import { callsRunning } from '../../src/call.ts';
 
 async function connect(controller) {
   const server = buildServer(() => controller);
@@ -25,6 +26,14 @@ test('a call the browser never answers ends at the deadline with a clear error',
   assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
   assert.equal(r.isError, true);
   assert.match(r.content[0].text, /no answer from the browser in 0\.4 s/);
+});
+
+test('a call past its deadline no longer counts as running (idle detach waits only for live calls)', async () => {
+  process.env.BBM_CALL_TIMEOUT_MS = '300';
+  const client = await connect(stuck);
+  const before = callsRunning();
+  await client.callTool({ name: 'navigate', arguments: { url: 'https://example.com/' } });
+  assert.equal(callsRunning(), before);
 });
 
 test('a call that asks for a longer timeout gets it (eval timeout)', async () => {

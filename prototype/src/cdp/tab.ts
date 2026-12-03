@@ -5,7 +5,7 @@ import { callExpired, outsideCall } from '../call.ts';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { pressKey } from './keys.ts';
-import type { CDPSession, Json } from './connection.ts';
+import type { CDPSession, Json, Listener } from './connection.ts';
 import type { CDPBrowser } from './browser.ts';
 import { actionLabel, type Overlay } from '../overlay.ts';
 
@@ -54,6 +54,7 @@ export interface NetEntry {
   end?: number;
   failed?: string;
   started?: number;
+  body?: { body: string; base64Encoded: boolean }; // kept when the debugger was released while idle
 }
 export interface SnapshotOpts {
   mode?: string;
@@ -118,6 +119,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Chrome (158+) never answers Page.createIsolatedWorld for a frame whose navigation was blocked
 // (ERR_BLOCKED_BY_CLIENT): without a deadline one such frame stalls the whole tab forever.
 const WORLD_TIMEOUT_MS = 3000;
+// A re-attach whose setup takes longer than this is blocked (by a native dialog): see #resume.
+const RESUME_TIMEOUT_MS = 4000;
+// Response bodies Chrome drops with the debugger: the last few small ones are kept for network id=.
+const KEEP_BODIES = 30;
+/** Reading the kept bodies is best effort: past this, the release goes on without the rest. */
+const KEEP_BODIES_MS = 1000;
+const KEEP_BODY_BYTES = 256 * 1024;
 async function isolatedWorld(session: CDPSession, frameId: string): Promise<Json> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
@@ -129,6 +137,10 @@ async function isolatedWorld(session: CDPSession, frameId: string): Promise<Json
     clearTimeout(timer);
   }
 }
+
+/** The event line an act result shows for a dialog. */
+const dialogEvent = (type: string, message: string, accept: boolean, promptText?: string) =>
+  `dialog ${type} ${JSON.stringify(message.slice(0, 120))} -> ${accept ? 'accepted' : 'dismissed'}${type === 'prompt' && accept ? ` with ${JSON.stringify(promptText)}` : ''}`;
 
 export class Tab {
   allow: Allow;
@@ -155,6 +167,16 @@ export class Tab {
   ctxWaiters: (() => void)[];
   emulation: { metrics?: Json } | null = null;
   overlay: Overlay | null = null; // the "agent working" overlay driver (null: none)
+  // Idle detach (extension mode): the debugger lets go of an idle tab, and the next command takes it back.
+  suspended = false;
+  gaps: { from: number; to: number }[] = []; // times with no debugger: no network events were recorded
+  #suspending: Promise<void> | null = null;
+  #resuming: Promise<void> | null = null;
+  #attaching: Promise<unknown> | null = null;
+  #rawSend: CDPSession['send'];
+  #savedPrefix = new Map<string, string>(); // frameId -> ref prefix of an OOPIF frame, given back when it attaches again
+  #offs = new Map<string, (() => void)[]>(); // session id -> removes its CDP listeners
+  #replayBefore = 0; // Runtime.enable on a new session repeats the stored console messages: those before this time were seen
 
   constructor(
     browser: CDPBrowser,
@@ -168,6 +190,13 @@ export class Tab {
     this.browser = browser;
     this.targetId = targetId;
     this.root = session;
+    // Every command on the tab takes the debugger back first when it was released while idle.
+    this.#rawSend = session.send.bind(session);
+    session.send = async (method, params) => {
+      if (this.suspended || this.#suspending) await this.resume();
+      else if (this.#attaching) await this.#attaching;
+      return this.#rawSend(method, params);
+    };
     this.sessions = new Map([[session.id, session]]); // sessionId -> session
     this.frames = new Map(); // frameId -> {id, parentId, session, ctx, prefix, url}
     this.prefixes = new Map(); // prefix -> frameId
@@ -190,8 +219,177 @@ export class Tab {
     await this.#setupSession(this.root, true);
   }
 
+  /** Releases the debugger (Chrome's "started debugging this browser" infobar goes away); the next command attaches
+   *  again (resume). Refs need no saving: Chrome keeps each frame's named script world, with the agent and its refs,
+   *  for the next session of the same extension (Page.createIsolatedWorld gives the same context back). */
+  suspend() {
+    this.#suspending ??= this.#suspend().finally(() => (this.#suspending = null));
+    return this.#suspending;
+  }
+
+  async #suspend() {
+    if (this.suspended || this.closed) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([this.#keepBodies(), new Promise((r) => (timer = setTimeout(r, KEEP_BODIES_MS)))]);
+    clearTimeout(timer);
+    // OOPIF frames come back with new sessions: their ref prefixes are noted now, before the detach reports their
+    // sessions gone (and the frames dropped)
+    const prefixes = [...this.frames].filter(([, f]) => f.session !== this.root).map(([id, f]) => [id, f.prefix] as const);
+    // detach before any other change: when the relay cannot (an older extension), the tab stays as it was
+    await this.browser.detach(this.targetId);
+    for (const [id, prefix] of prefixes) this.#savedPrefix.set(id, prefix);
+    this.#forgetSessions();
+    this.inflight.clear(); // their ends will not be reported
+    this.suspended = true;
+    this.#replayBefore = Date.now();
+  }
+
+  /** Chrome's Network agent keeps response bodies only while attached: read the recent text ones first. */
+  async #keepBodies() {
+    const recent = [...this.network.values()]
+      .filter((e) => e.end && !e.failed && !e.body && ['XHR', 'Fetch', 'Document'].includes(e.type ?? '') && (e.size ?? 0) <= KEEP_BODY_BYTES)
+      .slice(-KEEP_BODIES);
+    for (const e of recent) {
+      const send = e.session === this.root ? this.#rawSend : (m: string, p: Json) => e.session.send(m, p);
+      const r = await send('Network.getResponseBody', { requestId: e.id }).catch(() => null);
+      // the limit holds for the decoded body: a gzip response can be far smaller on the wire
+      if (r && r.body.length <= KEEP_BODY_BYTES) e.body = { body: r.body, base64Encoded: r.base64Encoded };
+    }
+  }
+
+  /** CDP listeners this Tab holds (tests: release cycles must not add any). */
+  get listenerCount() {
+    return [...this.#offs.values()].reduce((n, o) => n + o.length, 0);
+  }
+
+  #unlisten(sessionId: string) {
+    for (const off of this.#offs.get(sessionId) ?? []) off();
+    this.#offs.delete(sessionId);
+  }
+
+  /** Stops this Tab handling events: a new Tab takes over the same session (re-attach after Chrome dropped it). */
+  dispose() {
+    this.closed = true;
+    for (const id of this.#offs.keys()) this.#unlisten(id);
+  }
+
+  /** Frames of this session that the page removed while released (Chrome reported nothing then). */
+  async #pruneFrames() {
+    const { frameTree } = await this.#rawSend('Page.getFrameTree');
+    const live = new Set<string>();
+    const walk = (n: Json) => {
+      live.add(n.frame.id);
+      for (const c of n.childFrames || []) walk(c);
+    };
+    walk(frameTree);
+    for (const [id, f] of this.frames)
+      if (f.session === this.root && !live.has(id)) {
+        this.frames.delete(id);
+        this.prefixes.delete(f.prefix);
+      }
+  }
+
+  /** True while the debugger is released or being taken back: callers wait for resume(). */
+  get resumePending() {
+    return this.suspended || this.#suspending !== null || this.#resuming !== null;
+  }
+
+  // OOPIF sessions end with the root one; their frames come back with new sessions (and their old prefixes).
+  #forgetSessions() {
+    for (const [id, f] of this.frames) {
+      f.ctx = null;
+      f.mainCtx = null;
+      if (f.session === this.root) continue;
+      this.#savedPrefix.set(id, f.prefix);
+      this.frames.delete(id);
+      this.prefixes.delete(f.prefix);
+    }
+    // the OOPIF sessions are gone: so are their listeners (a resume sets up new sessions with new ones)
+    for (const id of this.sessions.keys()) if (id !== this.root.id) this.#unlisten(id);
+    this.sessions = new Map([[this.root.id, this.root]]);
+  }
+
+  /** Attaches the debugger again after suspend() and turns on what the session had. */
+  resume() {
+    if (!this.suspended && !this.#suspending) return this.#resuming ?? Promise.resolve();
+    this.#resuming ??= this.#resume().finally(() => (this.#resuming = null));
+    return this.#resuming;
+  }
+
+  async #resume() {
+    if (this.#suspending) await this.#suspending.catch(() => {});
+    if (!this.suspended) return;
+    const from = this.#replayBefore;
+    const url = this.mainFrame?.url;
+    this.#attaching = this.browser.attach(this.targetId).then((s) => {
+      // the relay names a tab's session after the tab, so the listeners on this.root hear the new session
+      if (s.id !== this.root.id) throw new Error(`re-attach gave session ${s.id}, not ${this.root.id}`);
+    });
+    this.suspended = false;
+    try {
+      await this.#attaching;
+    } catch (e) {
+      this.suspended = true;
+      throw e;
+    } finally {
+      this.#attaching = null;
+    }
+    try {
+      await this.#afterAttach(from, url);
+    } catch (e) {
+      // a failed setup leaves the tab released, so the next command attaches and sets it up again
+      if (!this.suspended) {
+        this.#forgetSessions();
+        this.suspended = true;
+        await this.browser.detach(this.targetId).catch(() => {});
+      }
+      throw e;
+    }
+  }
+
+  async #afterAttach(from: number, url: string | undefined) {
+    // A native dialog the page opened while released blocks the renderer: nothing answers until the user closes it
+    // (Chrome tells a new session nothing about it). Let go again, leave the dialog to the user, and say so.
+    // Only the page's main thread is probed: setting up its frames may take longer (a blocked frame takes 3 s).
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const probe = this.#rawSend('Runtime.evaluate', { expression: '0' });
+    probe.catch(() => {});
+    const stuck = await Promise.race([
+      probe.then(
+        () => false,
+        () => false,
+      ),
+      new Promise<boolean>((r) => (timer = setTimeout(() => r(true), RESUME_TIMEOUT_MS))),
+    ]);
+    clearTimeout(timer);
+    if (stuck) {
+      this.#forgetSessions();
+      this.suspended = true;
+      await this.browser.detach(this.targetId).catch(() => {});
+      throw new Error(
+        'the page does not answer: it probably shows a dialog (alert, confirm or prompt) that opened while bopbop was idle. bopbop does not answer it for you; ask the user to close it, then try again',
+      );
+    }
+    await this.#enable(this.root, true);
+    await this.#pruneFrames();
+    // cross-origin frames attach as their own sessions a moment later: give them that moment, so their refs work
+    for (let t0 = Date.now(); this.#savedPrefix.size && Date.now() - t0 < 1000;) await sleep(30);
+    this.#savedPrefix.clear();
+    this.gaps = [...this.gaps.slice(-9), { from, to: Date.now() }];
+    if (this.mainFrame && this.mainFrame.url !== url) this.events.push(`navigated ${this.mainFrame.url} (while bopbop was idle)`);
+  }
+
   async #setupSession(s: CDPSession, isRoot: boolean): Promise<void> {
-    s.on('Runtime.executionContextCreated', ({ context }) => {
+    this.#listen(s, isRoot);
+    await this.#enable(s, isRoot);
+  }
+
+  #listen(s: CDPSession, isRoot: boolean) {
+    // every listener can be removed (dispose): a Tab replaced by a new one for the same session must stop handling events
+    const offs = this.#offs.get(s.id) ?? [];
+    this.#offs.set(s.id, offs);
+    const on = (method: string, fn: Listener) => offs.push(s.on(method, fn));
+    on('Runtime.executionContextCreated', ({ context }) => {
       const fid = context.auxData?.frameId;
       if (!fid || this.foreign.has(fid) || foreignFrame(context.origin)) return;
       if (context.auxData.isDefault) {
@@ -204,25 +402,25 @@ export class Tab {
       f.session = s;
       for (const w of this.ctxWaiters.splice(0)) w();
     });
-    s.on('Runtime.executionContextDestroyed', ({ executionContextId }) => {
+    on('Runtime.executionContextDestroyed', ({ executionContextId }) => {
       for (const f of this.frames.values()) {
         if (f.session !== s) continue;
         if (f.ctx === executionContextId) f.ctx = null;
         if (f.mainCtx === executionContextId) f.mainCtx = null;
       }
     });
-    s.on('Runtime.executionContextsCleared', () => {
+    on('Runtime.executionContextsCleared', () => {
       for (const f of this.frames.values())
         if (f.session === s) {
           f.ctx = null;
           f.mainCtx = null;
         }
     });
-    s.on('Page.frameAttached', ({ frameId, parentFrameId }) => {
+    on('Page.frameAttached', ({ frameId, parentFrameId }) => {
       const f = this.#frame(frameId, s);
       f.parentId = parentFrameId;
     });
-    s.on('Page.frameNavigated', ({ frame, type }) => {
+    on('Page.frameNavigated', ({ frame, type }) => {
       if (foreignFrame(frame.url)) {
         this.foreign.add(frame.id);
         return;
@@ -240,7 +438,7 @@ export class Tab {
         }
       } else f.parentId = frame.parentId;
     });
-    s.on('Page.frameDetached', ({ frameId, reason }) => {
+    on('Page.frameDetached', ({ frameId, reason }) => {
       if (reason === 'swap') return; // moved to an OOPIF session
       const f = this.frames.get(frameId);
       if (f && f.session === s) {
@@ -248,16 +446,17 @@ export class Tab {
         this.prefixes.delete(f.prefix);
       }
     });
-    s.on('Page.javascriptDialogOpening', (p) => this.#onDialog(s, p));
+    on('Page.javascriptDialogOpening', (p) => this.#onDialog(s, p));
     if (isRoot) {
-      s.on('Page.domContentEventFired', () => {
+      on('Page.domContentEventFired', () => {
         this.loads++;
       });
-      s.on('Page.navigatedWithinDocument', ({ frameId }) => {
+      on('Page.navigatedWithinDocument', ({ frameId }) => {
         if (frameId === this.mainFrameId) this.historyChanges++;
       });
     }
-    s.on('Runtime.consoleAPICalled', (p) =>
+    on('Runtime.consoleAPICalled', (p) => {
+      if (p.timestamp < this.#replayBefore) return; // seen before the debugger was released
       this.#pushConsole({
         level: p.type === 'warning' ? 'warn' : p.type,
         text: p.args
@@ -266,20 +465,22 @@ export class Tab {
           .slice(0, 2000),
         url: p.stackTrace?.callFrames?.[0]?.url,
         line: p.stackTrace?.callFrames?.[0]?.lineNumber,
-      }),
-    );
-    s.on('Runtime.exceptionThrown', ({ exceptionDetails: d }) =>
+      });
+    });
+    on('Runtime.exceptionThrown', ({ timestamp, exceptionDetails: d }) => {
+      if (timestamp < this.#replayBefore) return;
       this.#pushConsole({
         level: 'error',
         text: (d.exception?.description || d.text || 'exception').slice(0, 2000),
         url: d.url,
         line: d.lineNumber,
-      }),
-    );
-    s.on('Log.entryAdded', ({ entry }) =>
-      this.#pushConsole({ level: entry.level === 'warning' ? 'warn' : entry.level, text: entry.text, url: entry.url, src: entry.source }),
-    );
-    s.on('Network.requestWillBeSent', (p) => {
+      });
+    });
+    on('Log.entryAdded', ({ entry }) => {
+      if (entry.timestamp < this.#replayBefore) return;
+      this.#pushConsole({ level: entry.level === 'warning' ? 'warn' : entry.level, text: entry.text, url: entry.url, src: entry.source });
+    });
+    on('Network.requestWillBeSent', (p) => {
       if (p.type === 'WebSocket' || p.type === 'EventSource') return;
       if (p.request.url.startsWith('chrome-extension:')) return; // other extensions' scripts in the page: not the site's traffic
       // in-memory blob: loads are not traffic; a blob: Worker's script finishes on the worker's session, never here,
@@ -300,7 +501,7 @@ export class Tab {
       this.inflight.add(p.requestId);
       if (this.network.size > RING) this.network.delete(this.network.keys().next().value!);
     });
-    s.on('Network.responseReceived', ({ requestId, response }) => {
+    on('Network.responseReceived', ({ requestId, response }) => {
       const e = this.network.get(requestId);
       if (e)
         Object.assign(e, {
@@ -314,15 +515,15 @@ export class Tab {
         });
     });
     // Raw headers as sent and received, including Cookie and Set-Cookie (the plain events leave them out).
-    s.on('Network.requestWillBeSentExtraInfo', ({ requestId, headers }) => {
+    on('Network.requestWillBeSentExtraInfo', ({ requestId, headers }) => {
       const e = this.network.get(requestId);
       if (e) e.reqHeaders = { ...e.reqHeaders, ...headers };
     });
-    s.on('Network.responseReceivedExtraInfo', ({ requestId, headers }) => {
+    on('Network.responseReceivedExtraInfo', ({ requestId, headers }) => {
       const e = this.network.get(requestId);
       if (e) e.resHeaders = { ...e.resHeaders, ...headers };
     });
-    s.on('Network.loadingFinished', ({ requestId, encodedDataLength, timestamp }) => {
+    on('Network.loadingFinished', ({ requestId, encodedDataLength, timestamp }) => {
       this.inflight.delete(requestId);
       const e = this.network.get(requestId);
       if (e) {
@@ -330,7 +531,7 @@ export class Tab {
         e.end = timestamp;
       }
     });
-    s.on('Network.loadingFailed', ({ requestId, errorText, canceled, timestamp }) => {
+    on('Network.loadingFailed', ({ requestId, errorText, canceled, timestamp }) => {
       this.inflight.delete(requestId);
       const e = this.network.get(requestId);
       if (e) {
@@ -339,7 +540,7 @@ export class Tab {
       }
     });
     // Child targets: cross-origin iframes (OOPIF) and workers.
-    s.on('Target.attachedToTarget', async ({ sessionId, targetInfo, waitingForDebugger }) => {
+    on('Target.attachedToTarget', async ({ sessionId, targetInfo, waitingForDebugger }) => {
       const child = s.conn.session(sessionId);
       if (foreignFrame(targetInfo.url)) {
         if (waitingForDebugger) child.send('Runtime.runIfWaitingForDebugger').catch(() => {});
@@ -354,8 +555,9 @@ export class Tab {
       }
       if (waitingForDebugger) child.send('Runtime.runIfWaitingForDebugger').catch(() => {});
     });
-    s.on('Target.detachedFromTarget', ({ sessionId }) => {
+    on('Target.detachedFromTarget', ({ sessionId }) => {
       this.sessions.delete(sessionId);
+      if (sessionId !== this.root.id) this.#unlisten(sessionId);
       for (const [id, f] of this.frames)
         if (f.session?.id === sessionId) {
           this.frames.delete(id);
@@ -365,7 +567,7 @@ export class Tab {
 
     if (this.allow || this.deny) {
       // Enforce allowlist and deny policy inside the browser: page-initiated navigations, redirects, frames, popups.
-      s.on('Fetch.requestPaused', ({ requestId, request }) => {
+      on('Fetch.requestPaused', ({ requestId, request }) => {
         const why = this.allow && !this.allow(request.url) ? 'not in allowlist' : this.deny?.url(request.url) ? 'blocked_by_policy' : null;
         if (!why) {
           s.send('Fetch.continueRequest', { requestId }).catch(() => {});
@@ -374,6 +576,11 @@ export class Tab {
         this.events.push(`blocked navigation to ${request.url.slice(0, 100)} (${why})`);
         s.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }).catch(() => {});
       });
+    }
+  }
+
+  async #enable(s: CDPSession, isRoot: boolean): Promise<void> {
+    if (this.allow || this.deny) {
       await s.send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] });
     }
     await Promise.all([
@@ -452,7 +659,12 @@ export class Tab {
   #frame(id: string, session: CDPSession): Frame {
     let f = this.frames.get(id);
     if (!f) {
-      const prefix = this.mainFrameId === null && session === this.root && this.frames.size === 0 ? '' : `f${this.nextFrame++}`;
+      const saved = this.#savedPrefix.get(id);
+      this.#savedPrefix.delete(id);
+      let prefix: string;
+      if (saved && !this.prefixes.has(saved)) prefix = saved; // an OOPIF frame back after a re-attach keeps its refs' prefix
+      else if (this.mainFrameId === null && session === this.root && this.frames.size === 0) prefix = '';
+      else prefix = `f${this.nextFrame++}`;
       f = { id, parentId: null, session, ctx: null, prefix, url: '' };
       this.frames.set(id, f);
       this.prefixes.set(prefix, id);
@@ -476,9 +688,7 @@ export class Tab {
     try {
       await s.send('Page.handleJavaScriptDialog', { accept, promptText });
     } catch {}
-    this.events.push(
-      `dialog ${type} ${JSON.stringify(message.slice(0, 120))} -> ${accept ? 'accepted' : 'dismissed'}${type === 'prompt' && accept ? ` with ${JSON.stringify(promptText)}` : ''}`,
-    );
+    this.events.push(dialogEvent(type, message, accept, promptText));
   }
 
   /** One message to the page's overlay (top frame, agent world). install: add the overlay code to a document
@@ -551,6 +761,7 @@ export class Tab {
 
   /** retry=false: the call must not run twice (a request that changes data); a context reset fails instead. */
   async call(fid: string, fn: string, args: Json[] = [], { byValue = true, retry = true } = {}): Promise<Json> {
+    if (this.suspended || this.#suspending || this.#resuming) await this.resume();
     for (let attempt = 0; attempt < 3; attempt++) {
       const f = await this.#ctx(fid);
       try {

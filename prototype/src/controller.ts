@@ -8,7 +8,7 @@ import { Tab, type Allow, type Deny, type Snapshot, type SnapshotOpts, type Wait
 import type { CDPBrowser, TargetInfo } from './cdp/browser.ts';
 import type { Json } from './cdp/connection.ts';
 import { capText, diffLines } from './format.ts';
-import { checkCall, callExpired, outsideCall } from './call.ts';
+import { checkCall, callExpired, callsRunning, outsideCall } from './call.ts';
 import { checkColor, checkLabel, defaultLabel, type GroupColor } from './label.ts';
 import { DEFAULT_PORT, SLOTS } from './relay.ts';
 import { DEVICES, NETWORKS } from './emulation.ts';
@@ -142,6 +142,25 @@ export interface ControllerOptions {
   color?: GroupColor;
   /** The "agent working" overlay driver; shared by the controllers of one server (it outlives a reconnect). */
   overlay?: Overlay | null;
+  /** Extension mode: release the debugger of idle tabs after this many ms with no command (Chrome's infobar goes
+   *  away); the next command attaches again. 0 = off. Default: BBM_IDLE_DETACH_MS, else 10 s. */
+  idleDetachMs?: number;
+}
+
+/** Honest about the times with no debugger: the requests a page made then were not seen. */
+function idleGapNote(tab: Tab) {
+  const first = Math.min(...[...tab.network.values()].map((e) => (e.wall ?? Infinity) * 1000));
+  const gaps = tab.gaps.filter((g) => g.to > (Number.isFinite(first) ? first : 0));
+  if (!gaps.length) return '';
+  const hms = (t: number) => new Date(t).toTimeString().slice(0, 8);
+  const last = gaps.at(-1)!;
+  return `\n(not recorded while idle, the debugger was released: ${hms(last.from)}–${hms(last.to)}${gaps.length > 1 ? ` and ${gaps.length - 1} earlier` : ''})`;
+}
+
+/** BBM_IDLE_DETACH_MS: ms of no command before the debugger lets go of the tabs; 0 = never. */
+export function idleDetachMs(env = process.env.BBM_IDLE_DETACH_MS): number {
+  const n = env == null || env.trim() === '' ? NaN : Number(env);
+  return Number.isFinite(n) && n >= 0 ? n : 10_000;
 }
 
 const OUTDATED_EXTENSION =
@@ -250,10 +269,13 @@ export class Controller {
 
   constructor(
     browser: CDPBrowser,
-    { allow = null, deny = null, front = true, window = null, keepTabs = false, project, label, color = 'purple', overlay = null }: ControllerOptions = {},
+    { allow = null, deny = null, front = true, window = null, keepTabs = false, project, label, color = 'purple', overlay = null, idleDetachMs: idle }: ControllerOptions = {},
   ) {
     this.browser = browser;
     this.overlay = overlay;
+    // Only the extension shows an infobar while it debugs; elsewhere the debugger stays on.
+    this.idleDetachMs = browser.mode === 'extension' ? (idle ?? idleDetachMs()) : 0;
+    if (this.idleDetachMs > 0 && browser.conn) browser.conn.onActivity = () => this.#armIdle();
     // The relay port's slot (9333 = 0); a pinned port outside the slots uses its last two digits.
     const fromBase = (browser.port ?? DEFAULT_PORT) - DEFAULT_PORT;
     const slot = fromBase >= 0 && fromBase < SLOTS ? fromBase : Math.max(0, ((browser.port ?? 0) % 100) - 1);
@@ -273,7 +295,9 @@ export class Controller {
     browser.conn?.on?.('Target.detachedFromTarget', ({ targetId }) => {
       const sid = targetId && this.byTarget.get(String(targetId));
       const ent = sid && this.tabs.get(sid);
-      if (ent) ent.tab = null;
+      if (!ent || !ent.tab || ent.tab.resumePending) return; // our own idle release keeps the Tab
+      ent.tab.dispose();
+      ent.tab = null;
     });
     browser.conn?.on?.('Bbm.download', (d) => this.#download(d as Download));
     browser.conn?.on?.('Browser.downloadWillBegin', ({ guid, url, suggestedFilename }) =>
@@ -333,6 +357,40 @@ export class Controller {
   /** The most recently current tab that is still open, else the newest tab. */
   #previous(): string | null {
     return this.#used.findLast((u) => this.tabs.has(u)) || [...this.tabs.keys()].pop() || null;
+  }
+
+  // ---- idle detach: no command for idleDetachMs and no tool call running -> release the debugger of every tab ----
+  idleDetachMs: number;
+  #idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+  #armIdle() {
+    if (!this.idleDetachMs) return;
+    if (this.#idleTimer) clearTimeout(this.#idleTimer);
+    // outside any tool call: a timer armed inside one would keep its context (and refuse commands once it expires)
+    this.#idleTimer = outsideCall(() => setTimeout(() => void this.#releaseIdle(), this.idleDetachMs));
+    this.#idleTimer.unref?.();
+  }
+
+  async #releaseIdle() {
+    this.#idleTimer = null;
+    for (const ent of this.tabs.values()) {
+      if (this.browser.conn.closed) return;
+      // checked before each tab: a tool call may have started while the previous one was being released
+      if (this.browser.conn.pendingSince(5000) || callsRunning()) return this.#armIdle();
+      const tab = ent.tab;
+      // kept: the allowlist and guard need Fetch interception; a release would undo emulation; a dialog policy
+      // the agent set holds only while attached (released, the page's dialogs are native ones, for the user)
+      if (!tab || tab.suspended || tab.closed || tab.emulation || tab.dialogPolicy || this.allow || this.deny) continue;
+      try {
+        await tab.suspend();
+      } catch (e: any) {
+        // an older extension relay cannot detach: the tab stays as it was, and idle detach stays off
+        if (/not supported/.test(e.message)) {
+          this.idleDetachMs = 0;
+          return;
+        }
+      }
+    }
   }
 
   #download(update: Partial<Download> & { id: string }) {
@@ -404,6 +462,14 @@ export class Controller {
       await tab.init();
       ent.tab = tab;
     }
+    if (ent.tab.resumePending) {
+      // refs work at once, also in cross-origin frames. What happened meanwhile (a dialog, a navigation) goes to the
+      // agent with this result: the tool's own events start empty.
+      const before = ent.tab.events.length;
+      await ent.tab.resume();
+      const meanwhile = ent.tab.events.splice(before);
+      if (meanwhile.length) this.notice = [this.notice, `while idle: ${meanwhile.join('; ')}`].filter(Boolean).join('\n');
+    }
     return ent.tab;
   }
 
@@ -411,6 +477,7 @@ export class Controller {
   async reattach(oldTab: Tab) {
     const sid = this.byTarget.get(oldTab.targetId);
     const ent = sid ? this.tabs.get(sid) : undefined;
+    oldTab.dispose(); // the new Tab below listens on the same session
     if (ent) ent.tab = null;
     // Extension relay: remove the other extension's frame that made Chrome refuse the debugger (no-op over plain CDP).
     await this.browser.conn?.send('Bbm.clearForeignFrames', { targetId: oldTab.targetId }).catch(() => {});
@@ -1074,7 +1141,7 @@ export class Controller {
       if (!e) return `no request ${opts.id}`;
       let body = '';
       try {
-        const r = await e.session.send('Network.getResponseBody', { requestId: e.id });
+        const r = e.body ?? (await e.session.send('Network.getResponseBody', { requestId: e.id }));
         body = r.base64Encoded ? `(binary ${r.body.length} b64 chars)` : r.body.slice(0, opts.maxChars || 4000);
       } catch (err: any) {
         body = `(body unavailable: ${err.message})`;
@@ -1113,7 +1180,7 @@ export class Controller {
       list = list.filter((e) => (e.type || '').toLowerCase() === t);
     }
     return (
-      list
+      (list
         .slice(-(opts.limit || 40))
         .map((e) => {
           const ms = durMs(e);
@@ -1122,7 +1189,7 @@ export class Controller {
             ' ',
           );
         })
-        .join('\n') || '(no requests)'
+        .join('\n') || '(no requests)') + idleGapNote(tab)
     );
   }
 
@@ -1303,6 +1370,7 @@ export class Controller {
       await s.send('Emulation.setCPUThrottlingRate', { rate: opts.cpu });
       out.push(`cpu ${opts.cpu}× slower`);
     }
+    if (out.length) tab.emulation ??= {}; // kept attached while emulated: a release would undo it
     return out.join('; ') || 'nothing to change (give device, width/height, colorScheme, reducedMotion, network, cpu or reset)';
   }
 

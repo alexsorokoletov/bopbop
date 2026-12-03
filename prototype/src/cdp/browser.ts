@@ -89,6 +89,11 @@ export class CDPBrowser {
     return this.conn.session(sessionId);
   }
 
+  /** Extension relay: release the debugger of a tab (the infobar goes away); attach() takes it back. */
+  detach(targetId: string) {
+    return this.conn.send('Target.detachFromTarget', { targetId });
+  }
+
   async close() {
     try {
       this.conn.close();
