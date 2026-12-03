@@ -171,3 +171,17 @@ test('page CSS does not reach the overlay: same sizes on a hostile page as on a 
   assert.deepEqual(hostile, plain);
   assert.match(plain.fontFamily, /^system-ui/, 'generic font keywords only');
 });
+
+test('an instant move (reduced motion, background tab, after navigation) puts the pointer at the point', async () => {
+  const t = await fresh();
+  await ov.show(t, { state: 'acting', label: 'x', x: 200, y: 150 });
+  await ov.show(t, { state: 'acting', label: 'y', x: 333, y: 222, instant: true });
+  assert.deepEqual((await info()).pointerAt, [333, 222]);
+});
+
+test('a screenshot hides the overlay and shows it again', async () => {
+  const t = await fresh();
+  await ov.show(t, { state: 'thinking' });
+  await c.screenshot({});
+  assert.equal((await info()).hidden, false);
+});

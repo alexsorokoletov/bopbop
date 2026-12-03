@@ -131,7 +131,10 @@ export class Overlay {
 
   /** Hides the overlay while a screenshot is taken (the page waits for the frame without it). */
   async hide(tab: OverlayTab, on: boolean) {
-    if (this.#live.has(tab)) await this.#send(tab, { t: 'hide', on });
+    if (!this.#live.has(tab)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([this.#send(tab, { t: 'hide', on }), new Promise((r) => (timer = setTimeout(r, 300)))]);
+    clearTimeout(timer);
   }
 
   /** A tool call starts; returns its token. */

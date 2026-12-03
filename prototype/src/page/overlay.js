@@ -640,7 +640,10 @@
         send({ type: 'cur', x: e.x, y: e.y });
         const dur = o.rm || e.instant || document.hidden ? 0 : travelMs(dist);
         void moveXY(px, py, e.x, e.y, Math.max(0, dur - 50), dur ? 50 : 0);
-        if (!dur) return true;
+        if (!dur) {
+          void moveXY(cx, cy, e.x, e.y, 0);
+          return true;
+        }
         // The server clicks when the pointer is there and one frame later: nothing of ours moves or changes
         // style in the frame that shows the click's result (else that frame comes one vsync later: INP).
         const arrived = moveXY(cx, cy, e.x, e.y, dur).then(() => new Promise((r) => requestAnimationFrame(r)));
@@ -703,9 +706,11 @@
       );
     }
     // screenshots: hidden, and resolved after a frame without it
+    // (a background tab may get no frames: never wait more than 100 ms)
     function hide(on) {
       wrap.classList.toggle('shot', !!on);
-      return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));
+      const frames = new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return Promise.race([frames, sleep(100)]).then(() => true);
     }
     function debug() {
       const cs = getComputedStyle(txt);
@@ -717,6 +722,8 @@
         state,
         label: txt.textContent,
         stale: wrap.classList.contains('stale'),
+        hidden: wrap.classList.contains('shot'),
+        pointerAt: [Math.round(curXY(cx).x), Math.round(curXY(cy).y)],
         color: COLOR[state] || null,
         glow: glowKind,
         mode: o.mode,
