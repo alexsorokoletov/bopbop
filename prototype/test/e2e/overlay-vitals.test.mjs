@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { launchChromium } from '../../src/cdp/browser.ts';
 import { Controller } from '../../src/controller.ts';
 import { Overlay } from '../../src/overlay.ts';
-import { startPages, hostInfo } from '../helpers/overlay.mjs';
+import { startPages, hostInfo, overlayInfo } from '../helpers/overlay.mjs';
 
 const APP = `<!doctype html><html><head><title>vitals app</title><style>
 body { margin: 0; font: 16px system-ui, sans-serif; } header { padding: 16px; background: #eef; }
@@ -43,17 +43,27 @@ body { margin: 0; font: 16px system-ui, sans-serif; } header { padding: 16px; ba
   window.__vitals = () => V;
 </script></body></html>`;
 
-let pages, browser, c, ov;
+// The machine's own rendering (a GPU here; CI runners have none), and forced software GL like CI.
+const SOFTWARE_GL = ['--disable-gpu', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+let pages;
+const ctx = {};
+async function session(args) {
+  const browser = await launchChromium({ args });
+  const ov = new Overlay('full');
+  const c = new Controller(browser, { overlay: ov });
+  await c.init();
+  return { browser, ov, c };
+}
 before(async () => {
   pages = await startPages({ '/app': APP });
-  browser = await launchChromium({});
-  ov = new Overlay('full');
-  c = new Controller(browser, { overlay: ov });
-  await c.init();
+  ctx.gpu = await session([]);
+  ctx.sw = await session(SOFTWARE_GL);
 });
 after(async () => {
-  ov?.stop();
-  await browser?.close();
+  for (const s of Object.values(ctx)) {
+    s.ov.stop();
+    await s.browser.close();
+  }
   await pages?.close();
 });
 
@@ -71,7 +81,7 @@ const STEPS = [
 ];
 
 let run = 0;
-async function measure(on, cpu) {
+async function measure({ c, ov }, on, cpu) {
   ov.stop();
   ov.mode = on ? 'full' : 'off';
   await c.navigate(`${pages.base}/app?run=${++run}`, undefined, { snapshot: 'none' });
@@ -97,13 +107,28 @@ async function measure(on, cpu) {
 }
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 
-for (const cpu of [1, 6]) {
+test('software GL (no GPU, as on CI runners): the glow is the static CSS one, not WebGL', async () => {
+  const { c, ov } = ctx.sw;
+  ov.mode = 'full';
+  await c.navigate(`${pages.base}/app?run=${++run}`, undefined, { snapshot: 'none' });
+  const tab = await c.tab();
+  await ov.show(tab, { state: 'thinking' });
+  await new Promise((r) => setTimeout(r, 500)); // the Worker reports its renderer
+  assert.equal((await overlayInfo(tab)).glow, 'css');
+  await tab.ov({ t: 'off' });
+});
+
+for (const [gl, cpu] of [
+  ['gpu', 1],
+  ['gpu', 6],
+  ['sw', 1],
+]) {
   test(
-    `web vitals with the overlay at ${cpu}× CPU: same CLS, LCP not delayed, INP within ${cpu === 1 ? 'measurement noise' : 'one frame'}`,
+    `web vitals with the overlay at ${cpu}× CPU (${gl === 'sw' ? 'software GL' : 'default GL'}): same CLS, LCP not delayed, INP within ${cpu === 1 ? 'measurement noise' : 'one frame'}`,
     { timeout: 240000 },
     async () => {
       const res = { off: [], on: [] };
-      for (let i = 0; i < 3; i++) for (const mode of ['off', 'on']) res[mode].push(await measure(mode === 'on', cpu));
+      for (let i = 0; i < 3; i++) for (const mode of ['off', 'on']) res[mode].push(await measure(ctx[gl], mode === 'on', cpu));
       const sum = (m) => ({
         inp: median(res[m].map((r) => r.inp)),
         cls: median(res[m].map((r) => r.cls)),
@@ -115,7 +140,7 @@ for (const cpu of [1, 6]) {
       });
       const off = sum('off'),
         on = sum('on');
-      console.log(`vitals ${cpu}x CPU: off ${JSON.stringify(off)} on ${JSON.stringify(on)}`);
+      console.log(`vitals ${gl} ${cpu}x CPU: off ${JSON.stringify(off)} on ${JSON.stringify(on)}`);
       assert.equal(on.shifts, off.shifts, 'the overlay adds no layout shift');
       assert.ok(Math.abs(on.cls - off.cls) < 0.001, `CLS ${off.cls} -> ${on.cls}`);
       assert.ok(on.lcp <= off.lcp * 1.2 + 16, `LCP ${off.lcp} -> ${on.lcp} ms`);

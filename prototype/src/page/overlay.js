@@ -26,9 +26,19 @@
 
   // ---- WebGL edge glow (stringified into a Worker) ----
   function glowRenderer(canvas, post) {
-    const gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false, powerPreference: 'low-power' });
-    if (!gl) {
-      post({ type: 'nogl' });
+    // No GPU (software GL: SwiftShader, llvmpipe; CI runners, VMs, remote desktops): a WebGL frame costs the page
+    // CPU time every vsync and delays its interactions. Report it; the overlay uses the static CSS glow instead.
+    const gl = canvas.getContext('webgl', {
+      premultipliedAlpha: true,
+      alpha: true,
+      antialias: false,
+      powerPreference: 'low-power',
+      failIfMajorPerformanceCaveat: true,
+    });
+    const info = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = gl ? String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : '';
+    if (!gl || /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer)) {
+      post({ type: 'nogl', renderer });
       return null;
     }
     const vs = 'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}';
