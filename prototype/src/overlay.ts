@@ -98,6 +98,8 @@ export class Overlay {
   #live = new Map<OverlayTab, { last: OverlayEvent; since: number }>();
   #calls = new Set<{ cancelled: boolean }>();
   #timer: ReturnType<typeof setInterval> | undefined;
+  #seen = new WeakSet<OverlayTab>(); // tabs that got an overlay (it may still fade out after it left #live)
+  #renewing = new Set<OverlayTab>(); // a renewal still waits for its page: that tab skips a beat
 
   constructor(mode: OverlayMode = 'full', { beatMs = 1000, idleMs = 10_000 } = {}) {
     this.mode = mode;
@@ -114,14 +116,10 @@ export class Overlay {
   async show(tab: OverlayTab, ev: OverlayEvent) {
     if (!this.on || tab.closed) return;
     this.#live.set(tab, { last: ev, since: Date.now() });
+    this.#seen.add(tab);
     this.#beat();
     // the page answers when the pointer is there (under 0.6 s); a page that hangs must not hold the action
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
-      this.#send(tab, { t: 'ev', ...ev, lease: LEASE_MS, client: this.client, mode: this.mode }, true),
-      new Promise((r) => (timer = setTimeout(r, 1000))),
-    ]);
-    clearTimeout(timer);
+    await this.#send(tab, { t: 'ev', ...ev, lease: LEASE_MS, client: this.client, mode: this.mode }, true, 1000);
   }
 
   /** The click pulse at the pointer. */
@@ -131,10 +129,7 @@ export class Overlay {
 
   /** Hides the overlay while a screenshot is taken (the page waits for the frame without it). */
   async hide(tab: OverlayTab, on: boolean) {
-    if (!this.#live.has(tab)) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([this.#send(tab, { t: 'hide', on }), new Promise((r) => (timer = setTimeout(r, 300)))]);
-    clearTimeout(timer);
+    if (this.#seen.has(tab)) await this.#send(tab, { t: 'hide', on }, false, 300);
   }
 
   /** A tool call starts; returns its token. */
@@ -190,27 +185,16 @@ export class Overlay {
 
   #beat() {
     // outside any tool call: a call that passed its deadline must not stop the heartbeat (or start it as its own)
-    this.#timer ??= outsideCall(() => setInterval(() => void this.#tick(), this.beatMs));
+    this.#timer ??= outsideCall(() => setInterval(() => this.#tick(), this.beatMs));
     this.#timer.unref?.();
   }
 
-  async #tick() {
-    const now = Date.now();
+  #tick() {
+    // each tab on its own: a stalled page must not cost the other tabs their lease
     for (const [tab, st] of this.#live) {
-      if (tab.closed) {
-        this.#live.delete(tab);
-        continue;
-      }
-      if (!this.#calls.size && now - st.since >= this.idleMs) {
-        this.#live.delete(tab);
-        await this.#send(tab, { t: 'ev', state: 'idle' });
-        continue;
-      }
-      const r = await this.#send(tab, { t: 'renew', lease: LEASE_MS });
-      // a new document (navigation): show the last state there, without travel
-      if (r === 'missing' && this.#live.get(tab) === st)
-        await this.#send(tab, { t: 'ev', ...st.last, instant: true, lease: LEASE_MS, client: this.client, mode: this.mode }, true);
-      else if (r === false) this.#live.delete(tab); // the page ended it (lost, idle): never bring it back
+      if (this.#renewing.has(tab)) continue;
+      this.#renewing.add(tab);
+      void this.#renew(tab, st).finally(() => this.#renewing.delete(tab));
     }
     if (!this.#live.size) {
       clearInterval(this.#timer);
@@ -218,7 +202,33 @@ export class Overlay {
     }
   }
 
-  #send(tab: OverlayTab, msg: Record<string, unknown>, install = false) {
-    return outsideCall(() => tab.ov(msg, install)).catch(() => undefined);
+  async #renew(tab: OverlayTab, st: { last: OverlayEvent; since: number }) {
+    if (tab.closed) {
+      this.#live.delete(tab);
+      return;
+    }
+    if (!this.#calls.size && Date.now() - st.since >= this.idleMs) {
+      this.#live.delete(tab);
+      await this.#send(tab, { t: 'ev', state: 'idle' }, false, 1000);
+      return;
+    }
+    const r = await this.#send(tab, { t: 'renew', lease: LEASE_MS }, false, 1000);
+    // a new document (navigation): show the last state there, without travel
+    if (r === 'missing' && this.#live.get(tab) === st)
+      await this.#send(tab, { t: 'ev', ...st.last, instant: true, lease: LEASE_MS, client: this.client, mode: this.mode }, true, 1000);
+    else if (r === false) this.#live.delete(tab); // the page ended it (lost, idle): never bring it back
+  }
+
+  /** One message; never throws. maxMs: stop waiting for the page after that long (it may be stalled). */
+  async #send(tab: OverlayTab, msg: Record<string, unknown>, install = false, maxMs = 0) {
+    const sent = outsideCall(() => tab.ov(msg, install)).catch(() => undefined);
+    if (!maxMs) return sent;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), maxMs)));
+    try {
+      return await Promise.race([sent, late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }

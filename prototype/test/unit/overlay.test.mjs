@@ -137,3 +137,29 @@ test('a tab that lost its overlay (navigation) gets the last state again on the 
   ov.callEnd();
   ov.stop();
 });
+
+test('a screenshot still hides an overlay that is fading out (after idle or cancel)', async () => {
+  const ov = new Overlay('full');
+  const tab = fakeTab();
+  await ov.show(tab, { state: 'acting', label: 'x' });
+  await ov.cancel(); // "Stopped" is still on screen for a moment
+  await ov.hide(tab, true);
+  assert.deepEqual(tab.sent.at(-1), { t: 'hide', on: true });
+  const never = fakeTab();
+  await ov.hide(never, true);
+  assert.equal(never.sent.length, 0, 'a tab that never had an overlay gets nothing');
+  ov.stop();
+});
+
+test('a stalled page does not hold the heartbeat of the other tabs', async () => {
+  const ov = new Overlay('full', { beatMs: 50, idleMs: 10000 });
+  const stalled = { closed: false, sent: [], ov: (m) => (stalled.sent.push(m), m.t === 'renew' ? new Promise(() => {}) : Promise.resolve()) };
+  const ok = fakeTab();
+  ov.callStart();
+  await ov.show(stalled, { state: 'acting', label: 'x' });
+  await ov.show(ok, { state: 'acting', label: 'y' });
+  await sleep(300);
+  assert.ok(ok.sent.filter((m) => m.t === 'renew').length >= 3, 'the healthy tab keeps its lease');
+  ov.callEnd();
+  ov.stop();
+});

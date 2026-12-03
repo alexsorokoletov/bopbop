@@ -179,6 +179,16 @@ test('an instant move (reduced motion, background tab, after navigation) puts th
   assert.deepEqual((await info()).pointerAt, [333, 222]);
 });
 
+test('a target that moves while the pointer travels is still the one clicked', async () => {
+  const t = await fresh();
+  // a late layout change, 100 ms into the pointer's travel
+  await t.root.send('Runtime.evaluate', {
+    expression: `setTimeout(() => { const b = document.getElementById('save'); b.style.left = '40px'; b.style.top = '120px'; }, 100); 1`,
+  });
+  await c.act([{ click: 'css=#save' }], { snapshot: 'none' });
+  assert.equal(await c.evaluate({ expression: 'document.getElementById("out").textContent', diff: false }), 'saved');
+});
+
 test('a screenshot hides the overlay and shows it again', async () => {
   const t = await fresh();
   await ov.show(t, { state: 'thinking' });

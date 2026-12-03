@@ -494,9 +494,12 @@ export class Tab {
     return r.result?.value;
   }
 
-  /** The overlay shows the action at the point (and waits for the pointer, at most 300 ms). */
-  async #showAt(verb: string, p: { x: number; y: number; name?: string; rect?: Json }) {
-    await this.overlay?.show(this, { state: 'acting', label: actionLabel(verb, p.name), x: p.x, y: p.y, rect: p.rect });
+  /** The overlay shows the action at the point and waits for the pointer. The page may have moved the target
+   *  meanwhile (a late layout change): measure again, without scrolling, and return the point to use. */
+  async #showAt<P extends { x: number; y: number; name?: string; rect?: Json }>(verb: string, p: P, ref?: string): Promise<P> {
+    if (!this.overlay?.on) return p;
+    await this.overlay.show(this, { state: 'acting', label: actionLabel(verb, p.name), x: p.x, y: p.y, rect: p.rect });
+    return ref ? this.point(ref, { noScroll: true }) : p;
   }
 
   // ---- agent calls ----
@@ -699,7 +702,7 @@ export class Tab {
 
   async click(ref: string, opts: ClickOpts = {}) {
     let p = await this.point(ref);
-    await this.#showAt(opts.verb || 'click', p);
+    p = await this.#showAt(opts.verb || 'click', p, ref);
     if (p.fid === this.mainFrameId) {
       await this.mouseClick(p.x, p.y, opts);
       this.overlay?.click(this);
@@ -719,8 +722,7 @@ export class Tab {
   }
 
   async hover(ref: string) {
-    const p = await this.point(ref);
-    await this.#showAt('hover', p);
+    const p = await this.#showAt('hover', await this.point(ref), ref);
     await this.root.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
     return p;
   }
