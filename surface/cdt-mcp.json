@@ -1,7 +1,7 @@
 {
  "npmVersion": "1.15.0",
- "sha": "f1b1719a52e894bef95fae48b39da8a70d1a2660",
- "source": "https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/f1b1719a52e894bef95fae48b39da8a70d1a2660/docs/tool-reference.md",
+ "sha": "8b1b4a00cbc569b57f055f3824cc84bea0b1c57a",
+ "source": "https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/8b1b4a00cbc569b57f055f3824cc84bea0b1c57a/docs/tool-reference.md",
  "tools": {
   "analyze_heapsnapshot_contexts": {
    "category": "Memory",

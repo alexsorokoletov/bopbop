@@ -44,11 +44,21 @@ function typeSig(s = {}) {
   return Array.isArray(s.type) ? s.type.join('|') : s.type || 'any';
 }
 
-/** JSON schema of a tool input -> { param: "type" } with "!" for required. */
-export function schemaParams(schema) {
+/** JSON schema of a tool input -> { param: "type" } with "!" for required. Fields of nested objects
+ *  get their own path ("steps[].click", "opts.q"), so a change inside a parameter shows in the diff. */
+export function schemaParams(schema, prefix = '', out = {}) {
   const req = new Set(schema?.required || []);
-  const out = {};
-  for (const [k, v] of Object.entries(schema?.properties || {})) out[k] = typeSig(v) + (req.has(k) ? '!' : '');
+  for (const [k, v] of Object.entries(schema?.properties || {})) {
+    const path = prefix + k;
+    out[path] = typeSig(v) + (req.has(k) ? '!' : '');
+    let inner = v;
+    let suffix = '';
+    while (inner?.type === 'array' && inner.items) {
+      inner = inner.items;
+      suffix += '[]';
+    }
+    if (inner?.properties) schemaParams(inner, `${path}${suffix}.`, out);
+  }
   return out;
 }
 

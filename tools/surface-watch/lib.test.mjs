@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { diffSets, diffTools, schemaParams, parseTracker, appendRows, stableJson } from './lib.mjs';
+import { diffSets, diffTools, schemaParams, parseTracker, appendRows, stableJson, normalizeTools } from './lib.mjs';
 
 test('diffSets: added and removed, sorted', () => {
   assert.deepEqual(diffSets(['b', 'a', 'c'], ['c', 'd', 'a']), { added: ['d'], removed: ['b'] });
@@ -68,4 +68,15 @@ test('appendRows: adds only unseen ids, keeps existing rows untouched', () => {
 test('stableJson: sorted keys, same output for same data', () => {
   assert.equal(stableJson({ b: 1, a: { d: 2, c: [3] } }), stableJson({ a: { c: [3], d: 2 }, b: 1 }));
   assert.ok(stableJson({ b: 1, a: 2 }).indexOf('"a"') < stableJson({ b: 1, a: 2 }).indexOf('"b"'));
+});
+
+test('schemaParams: nested object fields are separate paths, so a change inside them shows in the diff', () => {
+  const tool = (step) => [{ name: 'act', inputSchema: { type: 'object', required: ['steps'], properties: { steps: { type: 'array', items: { type: 'object', properties: step } }, opts: { type: 'object', required: ['q'], properties: { q: { type: 'number' } } } } } }];
+  const before = normalizeTools(tool({ click: { type: 'string' }, ref: { type: 'string' } }));
+  assert.equal(before.act.params['steps[].click'], 'string');
+  assert.equal(before.act.params['opts.q'], 'number!');
+  const after = normalizeTools(tool({ ref: { type: 'string' }, hover: { type: 'string' } }));
+  const d = diffTools(before, after);
+  assert.deepEqual(d.changed.act.added, ['steps[].hover']);
+  assert.deepEqual(d.changed.act.removed, ['steps[].click']);
 });

@@ -5,7 +5,9 @@
  "tools": {
   "browser_batch": {
    "params": {
-    "actions": "object[]!"
+    "actions": "object[]!",
+    "actions[].input": "object!",
+    "actions[].name": "string!"
    }
   },
   "computer": {
@@ -57,6 +59,12 @@
     "download": "boolean",
     "filename": "string",
     "options": "object",
+    "options.quality": "number",
+    "options.showActionLabels": "boolean",
+    "options.showClickIndicators": "boolean",
+    "options.showDragPaths": "boolean",
+    "options.showProgressBar": "boolean",
+    "options.showWatermark": "boolean",
     "tabId": "number!"
    }
   },
