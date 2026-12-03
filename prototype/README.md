@@ -8,14 +8,14 @@ Give your AI agent (Claude Code, Codex, Cursor, any MCP client) your real Chrome
 2. Add the server to your agent:
 
    ```bash
-   claude mcp add -s user bopbop -- npx -y bopbop    # Claude Code
-   codex mcp add bopbop -- npx -y bopbop             # Codex
+   claude mcp add -s user bopbop -- npx -y bopbop@latest    # Claude Code
+   codex mcp add bopbop -- npx -y bopbop@latest             # Codex
    ```
 
    Cursor and other MCP clients: add this to the client's MCP config (for Cursor, `~/.cursor/mcp.json`):
 
    ```json
-   { "mcpServers": { "bopbop": { "command": "npx", "args": ["-y", "bopbop"] } } }
+   { "mcpServers": { "bopbop": { "command": "npx", "args": ["-y", "bopbop@latest"] } } }
    ```
 
 3. Optional: teach your agent how to use it well (batch steps, read data without screenshots):
@@ -51,7 +51,7 @@ Needs Node.js 24+ and Chrome (or Edge, Brave, Chromium) 125+.
 
 ## Settings
 
-Set them when you add the server, for example `claude mcp add -s user bopbop -e BBM_GUARD=shop-social -- npx -y bopbop`, or under `"env"` in a JSON config.
+Set them when you add the server, for example `claude mcp add -s user bopbop -e BBM_GUARD=shop-social -- npx -y bopbop@latest`, or under `"env"` in a JSON config.
 
 | Setting | Effect |
 |---|---|
