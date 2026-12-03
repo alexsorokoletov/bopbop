@@ -142,6 +142,10 @@ The extension pairs with the server by itself: no token to paste. Each video is 
 
 </details>
 
+## Contributing
+
+Every pull request starts with a short plan file: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 [MIT](LICENSE)
