@@ -330,6 +330,9 @@ export class Tab {
       await this.#attaching;
     } catch (e) {
       this.suspended = true;
+      // Chrome may have attached although the reply was refused (the call passed its deadline meanwhile): let go,
+      // outside the call, or the debugger stays on while the idle release skips this tab
+      await outsideCall(() => this.browser.detach(this.targetId)).catch(() => {});
       throw e;
     } finally {
       this.#attaching = null;
@@ -373,9 +376,9 @@ export class Tab {
     }
     await this.#enable(this.root, true);
     await this.#pruneFrames();
-    // cross-origin frames attach as their own sessions a moment later: give them that moment, so their refs work
+    // cross-origin frames attach as their own sessions a moment later: give them that moment, so their refs work.
+    // A frame slower than that still gets its prefix back when it comes (a new document forgets the saved ones).
     for (let t0 = Date.now(); this.#savedPrefix.size && Date.now() - t0 < 1000;) await sleep(30);
-    this.#savedPrefix.clear();
     this.gaps = [...this.gaps.slice(-9), { from, to: Date.now() }];
     if (this.mainFrame && this.mainFrame.url !== url) this.events.push(`navigated ${this.mainFrame.url} (while bopbop was idle)`);
   }
@@ -432,6 +435,7 @@ export class Tab {
       f.url = frame.url;
       if (!frame.parentId) {
         if (isRoot) {
+          this.#savedPrefix.clear(); // the old document's frames do not come back
           this.#setMain(frame.id);
           this.events.push(`navigated ${frame.url}`);
           // Cache restores do not fire DOMContentLoaded.

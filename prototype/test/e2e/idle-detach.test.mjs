@@ -551,3 +551,52 @@ test('the overlay heartbeat does not keep the debugger attached; a release ends 
     c.overlay = null;
   }
 });
+
+test('a re-attach whose attach reply comes after the deadline still lets go of the debugger', async () => {
+  await c.navigate(`${srv.base}/login-form/?attachexpired`);
+  const tab = await c.tab();
+  assert.ok(await released());
+  const conn = tab.root.conn;
+  const send = conn.send;
+  const state = { expired: false };
+  // Chrome attaches, but the deadline passes before its reply: the reply is refused
+  conn.send = (m, p, s) => {
+    const r = send.call(conn, m, p, s);
+    if (m === 'Target.attachToTarget') state.expired = true;
+    return r;
+  };
+  try {
+    await assert.rejects(
+      runCall(state, () => tab.resume()),
+      /deadline/,
+    );
+  } finally {
+    conn.send = send;
+  }
+  assert.equal(tab.suspended, true);
+  assert.ok(await until(async () => !(await anyAttached()), IDLE + 2000), 'the debugger is released, not left attached');
+  assert.ok(refOf(await c.snapshot({}), /textbox "Username"/), 'the next command takes the tab back');
+});
+
+test('an out-of-process frame whose setup takes over a second after the re-attach keeps its ref prefix', async () => {
+  await oopifPage(async (url) => {
+    const snap = await c.navigate(`${url}?slowoopif`);
+    const code = refOf(snap, /textbox "Coupon code"/);
+    assert.match(code || '', /^f\d+e\d+$/, snap);
+    const tab = await c.tab();
+    assert.ok(await released());
+    const conn = browser.conn;
+    const send = conn.send;
+    let slow = true;
+    conn.send = (m, p, s) =>
+      slow && m === 'Runtime.enable' && s && s !== tab.root.id ? ((slow = false), sleep(1800).then(() => send.call(conn, m, p, s))) : send.call(conn, m, p, s);
+    try {
+      await tab.resume();
+      await sleep(2000); // the frame's setup finishes after the re-attach stopped waiting for it
+    } finally {
+      conn.send = send;
+    }
+    const { text } = await c.act([{ type: code, text: 'XO-2' }]);
+    assert.doesNotMatch(text, /✗|stale|unknown ref|gone/, text);
+  });
+});
