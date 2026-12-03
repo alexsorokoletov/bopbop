@@ -1,6 +1,6 @@
 // Minimal CDP connection over a message transport, with flat sessions.
 // Transport: { send(string), onMessage(cb), onClose(cb), close() }
-import { callExpired } from '../call.ts';
+import { callExpired, isBackground } from '../call.ts';
 
 // CDP params and results stay loosely typed: the protocol is large and the code reads only a few fields.
 export type Json = any;
@@ -22,7 +22,7 @@ const isRelease = (method: string, params: Json) =>
 
 export class CDPConnection {
   #nextId = 1;
-  #pending = new Map<number, { resolve: (v: Json) => void; reject: (e: Error) => void; method: string; at: number }>();
+  #pending = new Map<number, { resolve: (v: Json) => void; reject: (e: Error) => void; method: string; at: number; bg: boolean }>();
   #listeners = new Map<string, Set<Listener>>(); // `${sessionId}|${method}` -> Set<fn>
   #closed = false;
   transport: Transport;
@@ -42,10 +42,11 @@ export class CDPConnection {
   onActivity: (() => void) | null = null;
 
   /** Commands sent in the last maxAgeMs that wait for their reply. Older ones count as abandoned: Chrome may never
-   *  answer some (Page.createIsolatedWorld for a blocked frame), and their callers stopped waiting long ago. */
+   *  answer some (Page.createIsolatedWorld for a blocked frame), and their callers stopped waiting long ago.
+   *  Background commands (the overlay heartbeat) do not count. */
   pendingSince(maxAgeMs: number) {
     let n = 0;
-    for (const p of this.#pending.values()) if (Date.now() - p.at < maxAgeMs) n++;
+    for (const p of this.#pending.values()) if (!p.bg && Date.now() - p.at < maxAgeMs) n++;
     return n;
   }
 
@@ -61,10 +62,11 @@ export class CDPConnection {
     const id = this.#nextId++;
     const msg: Json = { id, method, params };
     if (sessionId) msg.sessionId = sessionId;
+    const bg = isBackground();
     const reply = new Promise<Json>((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject, method, at: Date.now() });
+      this.#pending.set(id, { resolve, reject, method, at: Date.now(), bg });
       this.transport.send(JSON.stringify(msg));
-      this.onActivity?.();
+      if (!bg) this.onActivity?.();
     });
     // a reply that comes after the call's deadline is refused too, so the late call writes no shared state.
     // Input is the exception: it already reached the page, and the caller must know so that it releases it.
@@ -112,7 +114,7 @@ export class CDPConnection {
       const p = this.#pending.get(msg.id);
       if (!p) return;
       this.#pending.delete(msg.id);
-      this.onActivity?.();
+      if (!p.bg) this.onActivity?.();
       if (msg.error) {
         const err = new CDPError(`${p.method}: ${msg.error.message}`);
         err.code = msg.error.code;

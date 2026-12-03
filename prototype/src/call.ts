@@ -31,5 +31,11 @@ export function checkCall(what: string): void {
   if (callExpired()) throw new Error(`stopped before ${what}: this call passed its deadline`);
 }
 
+const quiet = new AsyncLocalStorage<true>();
+/** Runs fn as background work (the overlay heartbeat): its commands are not activity, so idle detach still
+ *  lets go of the tabs. */
+export const inBackground = <T>(fn: () => T): T => quiet.run(true, fn);
+export const isBackground = (): boolean => quiet.getStore() === true;
+
 /** Runs fn outside any tool call: shared work (creating the controller, pairing) must not stop with one call. */
 export const outsideCall = <T>(fn: () => T): T => store.exit(fn);

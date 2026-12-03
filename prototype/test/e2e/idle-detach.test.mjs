@@ -10,6 +10,7 @@ import { startServer, LOGIN } from '../../../fixtures/server.mjs';
 import { startRelay } from '../../src/relay.ts';
 import { Controller, idleDetachMs } from '../../src/controller.ts';
 import { runCall } from '../../src/call.ts';
+import { Overlay } from '../../src/overlay.ts';
 import { launchWithExtension } from '../helpers/extension.mjs';
 
 const PORT = 9397;
@@ -500,4 +501,53 @@ test('a re-attach that fails after attaching leaves the tab to be set up again b
   assert.ok(user, 'snapshot works after the retry');
   const { text } = await c.act([{ type: user, text: 'again' }]);
   assert.doesNotMatch(text, /✗|stale|unknown ref/, text);
+});
+
+test('a re-attach whose call passes its deadline during setup still lets go of the debugger', async () => {
+  await c.navigate(`${srv.base}/login-form/?resumeexpired`);
+  const tab = await c.tab();
+  assert.ok(await released());
+  const conn = tab.root.conn;
+  const send = conn.send;
+  const state = { expired: false };
+  let fail = true;
+  // the deadline passes while the re-attached session is being set up: the call's context refuses commands now
+  conn.send = (m, p, s) => {
+    if (fail && m === 'Page.enable') {
+      fail = false;
+      state.expired = true;
+      return Promise.reject(new Error('stopped before Page.enable: this call passed its deadline'));
+    }
+    return send.call(conn, m, p, s);
+  };
+  try {
+    await assert.rejects(
+      runCall(state, () => tab.resume()),
+      /deadline/,
+    );
+  } finally {
+    conn.send = send;
+  }
+  assert.equal(tab.suspended, true, 'marked released, so the next command sets it up');
+  assert.ok(await until(async () => !(await anyAttached()), IDLE + 2000), 'the debugger is released, not left attached');
+  assert.ok(refOf(await c.snapshot({}), /textbox "Username"/), 'the next command takes the tab back');
+});
+
+test('the overlay heartbeat does not keep the debugger attached; a release ends the overlay as idle', async () => {
+  await c.navigate(`${srv.base}/login-form/?overlay`);
+  const tab = await c.tab();
+  const ov = new Overlay('full', { beatMs: 200, idleMs: 10_000 }); // renews far more often than the idle time
+  c.overlay = ov;
+  try {
+    await ov.show(tab, { state: 'thinking' }); // between tool calls: the agent thinks, the heartbeat renews the lease
+    assert.ok(await released(), 'released although the overlay renews its lease');
+    await sleep(800);
+    assert.equal(await anyAttached(), false, 'the heartbeat does not take the tab back');
+    await tab.resume();
+    const st = await tab.ov({ t: 'debug' });
+    assert.ok(st === null || st.state === 'idle', `overlay ended as idle, not left to lose its lease: ${JSON.stringify(st?.state)}`);
+  } finally {
+    ov.stop();
+    c.overlay = null;
+  }
 });

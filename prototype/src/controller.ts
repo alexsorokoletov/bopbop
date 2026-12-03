@@ -269,7 +269,18 @@ export class Controller {
 
   constructor(
     browser: CDPBrowser,
-    { allow = null, deny = null, front = true, window = null, keepTabs = false, project, label, color = 'purple', overlay = null, idleDetachMs: idle }: ControllerOptions = {},
+    {
+      allow = null,
+      deny = null,
+      front = true,
+      window = null,
+      keepTabs = false,
+      project,
+      label,
+      color = 'purple',
+      overlay = null,
+      idleDetachMs: idle,
+    }: ControllerOptions = {},
   ) {
     this.browser = browser;
     this.overlay = overlay;
@@ -382,6 +393,8 @@ export class Controller {
       // the agent set holds only while attached (released, the page's dialogs are native ones, for the user)
       if (!tab || tab.suspended || tab.closed || tab.emulation || tab.dialogPolicy || this.allow || this.deny) continue;
       try {
+        await this.overlay?.release(tab);
+        if (callsRunning()) return this.#armIdle(); // a call started while the overlay was told
         await tab.suspend();
       } catch (e: any) {
         // an older extension relay cannot detach: the tab stays as it was, and idle detach stays off

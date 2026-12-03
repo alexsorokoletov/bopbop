@@ -341,7 +341,8 @@ export class Tab {
       if (!this.suspended) {
         this.#forgetSessions();
         this.suspended = true;
-        await this.browser.detach(this.targetId).catch(() => {});
+        // outside the call: a call past its deadline refuses commands, and the debugger would stay on
+        await outsideCall(() => this.browser.detach(this.targetId)).catch(() => {});
       }
       throw e;
     }
@@ -365,7 +366,7 @@ export class Tab {
     if (stuck) {
       this.#forgetSessions();
       this.suspended = true;
-      await this.browser.detach(this.targetId).catch(() => {});
+      await outsideCall(() => this.browser.detach(this.targetId)).catch(() => {});
       throw new Error(
         'the page does not answer: it probably shows a dialog (alert, confirm or prompt) that opened while bopbop was idle. bopbop does not answer it for you; ask the user to close it, then try again',
       );
@@ -695,7 +696,8 @@ export class Tab {
    *  that has none yet. Returns the overlay's answer, or 'missing' (no overlay code in this document). */
   async ov(msg: Json, install = false): Promise<unknown> {
     const f = this.mainFrame;
-    if (!f?.ctx || this.closed) return undefined;
+    // a released tab (idle detach) shows no overlay: a message must not take the debugger back
+    if (!f?.ctx || this.closed || this.resumePending) return undefined;
     const ctx = f.ctx;
     const run = () =>
       f.session.send('Runtime.evaluate', {
