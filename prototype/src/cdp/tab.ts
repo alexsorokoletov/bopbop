@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { pressKey } from './keys.ts';
 import type { CDPSession, Json } from './connection.ts';
 import type { CDPBrowser } from './browser.ts';
+import { actionLabel, type Overlay } from '../overlay.ts';
 
 export type Allow = ((url: string) => boolean) | null;
 export interface Deny {
@@ -85,6 +86,7 @@ export interface ClickOpts {
   button?: string;
   count?: number;
   modifiers?: number;
+  verb?: string; // overlay label: click (default), type, check...
 }
 export interface ScreenshotOpts {
   ref?: string;
@@ -105,6 +107,7 @@ export interface WaitOpts {
 }
 
 const AGENT = readFileSync(fileURLToPath(new URL('../page/agent.js', import.meta.url)), 'utf8');
+const OVERLAY = readFileSync(fileURLToPath(new URL('../page/overlay.js', import.meta.url)), 'utf8');
 const WORLD = '__bbm';
 // Frames of other extensions (password managers, ad blockers): the debugger may not touch them.
 // Chrome reports them as chrome-extension:// or with a masked URL (":").
@@ -150,6 +153,7 @@ export class Tab {
   loads: number;
   ctxWaiters: (() => void)[];
   emulation: { metrics?: Json } | null = null;
+  overlay: Overlay | null = null; // the "agent working" overlay driver (null: none)
 
   constructor(
     browser: CDPBrowser,
@@ -270,6 +274,9 @@ export class Tab {
     s.on('Network.requestWillBeSent', (p) => {
       if (p.type === 'WebSocket' || p.type === 'EventSource') return;
       if (p.request.url.startsWith('chrome-extension:')) return; // other extensions' scripts in the page: not the site's traffic
+      // in-memory blob: loads are not traffic; a blob: Worker's script finishes on the worker's session, never here,
+      // so settle would wait 2 s for it (bopbop's overlay glow is such a Worker)
+      if (p.request.url.startsWith('blob:')) return;
       this.network.set(p.requestId, {
         id: p.requestId,
         method: p.request.method,
@@ -466,6 +473,32 @@ export class Tab {
     );
   }
 
+  /** One message to the page's overlay (top frame, agent world). install: add the overlay code to a document
+   *  that has none yet. Returns the overlay's answer, or 'missing' (no overlay code in this document). */
+  async ov(msg: Json, install = false): Promise<unknown> {
+    const f = this.mainFrame;
+    if (!f?.ctx || this.closed) return undefined;
+    const ctx = f.ctx;
+    const run = () =>
+      f.session.send('Runtime.evaluate', {
+        expression: `globalThis.__bbmOv ? globalThis.__bbmOv(${JSON.stringify(msg)}) : 'missing'`,
+        contextId: ctx,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+    let r = await run();
+    if (r.result?.value === 'missing' && install) {
+      await f.session.send('Runtime.evaluate', { expression: OVERLAY, contextId: ctx });
+      r = await run();
+    }
+    return r.result?.value;
+  }
+
+  /** The overlay shows the action at the point (and waits for the pointer, at most 300 ms). */
+  async #showAt(verb: string, p: { x: number; y: number; name?: string; rect?: Json }) {
+    await this.overlay?.show(this, { state: 'acting', label: actionLabel(verb, p.name), x: p.x, y: p.y, rect: p.rect });
+  }
+
   // ---- agent calls ----
   frameForRef(ref: string | undefined): string {
     const m = /^(f\d+)?e\d+$/.exec(ref || '');
@@ -642,7 +675,8 @@ export class Tab {
       off = off2;
       if (same) break;
     }
-    return { ...p, x: p.x + off.x, y: p.y + off.y, fid };
+    const rect = p.rect && { ...p.rect, left: p.rect.left + off.x, right: p.rect.right + off.x, top: p.rect.top + off.y, bottom: p.rect.bottom + off.y };
+    return { ...p, x: p.x + off.x, y: p.y + off.y, rect, fid };
   }
 
   // ---- input ----
@@ -665,8 +699,10 @@ export class Tab {
 
   async click(ref: string, opts: ClickOpts = {}) {
     let p = await this.point(ref);
+    await this.#showAt(opts.verb || 'click', p);
     if (p.fid === this.mainFrameId) {
       await this.mouseClick(p.x, p.y, opts);
+      this.overlay?.click(this);
       return p;
     }
     // In a child frame, the browser can send the press to an outer frame while the hit-test data of a frame
@@ -674,6 +710,7 @@ export class Tab {
     for (let attempt = 0; ; attempt++) {
       await this.call(p.fid, 'armHit', [ref]).catch(() => null);
       await this.mouseClick(p.x, p.y, opts);
+      this.overlay?.click(this);
       const hit = await this.call(p.fid, 'hitResult', [ref]).catch(() => null);
       if (hit !== false || attempt > 0) return p;
       await sleep(100);
@@ -683,6 +720,7 @@ export class Tab {
 
   async hover(ref: string) {
     const p = await this.point(ref);
+    await this.#showAt('hover', p);
     await this.root.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
     return p;
   }
@@ -698,11 +736,12 @@ export class Tab {
     const direct = noFocus || info.tag === 'select' || ['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'].includes(info.type);
     const notes: string[] = [];
     if (direct) {
+      await this.overlay?.show(this, { state: 'acting', label: actionLabel('type', info.name) });
       const res = await this.setValue(ref, text);
       notes.push(`set value ${JSON.stringify(res.value)}`);
     } else {
       try {
-        const p = await this.click(ref);
+        const p = await this.click(ref, { verb: 'type' });
         if (p.covered) notes.push(`covered by ${p.covered}`);
       } catch (e: any) {
         notes.push(e.message);
@@ -790,6 +829,7 @@ export class Tab {
     await this.point(fromRef, { block: 'nearest' });
     const a = await this.point(fromRef, { noScroll: true });
     const b = await this.point(toRef, { position, noScroll: true });
+    await this.#showAt('drag', a);
     const s = this.root;
     let intercepted: Json = null;
     const off = s.on('Input.dragIntercepted', ({ data }) => {
@@ -962,6 +1002,7 @@ export class Tab {
           .catch(() => 1)) || 1;
       const s = mode === 'full' ? 1 : Math.min(1, maxWidth / (clip.width * dpr));
       params.clip = { ...clip, scale: s };
+      await this.overlay?.hide(this, true); // bopbop's own pointer and glow are not part of the page
       const { data } = await this.root.send('Page.captureScreenshot', params);
       const scale = s * dpr;
       return {
@@ -973,6 +1014,7 @@ export class Tab {
         viewport: { w: vp.clientWidth, h: vp.clientHeight },
       };
     } finally {
+      await this.overlay?.hide(this, false);
       if (marks) for (const f of this.frames.values()) await outsideCall(() => this.call(f.id, 'marks', [false])).catch(() => {}); // cleanup, also after the deadline
     }
   }

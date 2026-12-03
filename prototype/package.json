@@ -41,7 +41,7 @@
     "fmt": "oxfmt src scripts extension/src test",
     "fmt:check": "oxfmt --check src scripts extension/src test",
     "coverage": "node --test --test-force-exit --test-timeout=60000 --experimental-test-coverage --test-coverage-include='src/**' 'test/unit/*.test.mjs' 'test/e2e/*.test.mjs'",
-    "build:npm": "rm -rf dist/npm && tsc -p tsconfig.npm.json && mkdir -p dist/npm/page && cp src/page/agent.js dist/npm/page/",
+    "build:npm": "rm -rf dist/npm && tsc -p tsconfig.npm.json && mkdir -p dist/npm/page && cp src/page/agent.js src/page/overlay.js dist/npm/page/",
     "prepublishOnly": "npm run build:npm"
   },
   "dependencies": {
