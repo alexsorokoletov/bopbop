@@ -29,6 +29,7 @@ export class CDPBrowser {
   port?: number;
   mode?: string;
   relay?: unknown; // extension mode: the RelayServer this link came from
+  wsUrl?: string; // launch mode: the browser's DevTools endpoint (tests connect a second client to it)
 
   constructor(conn: CDPConnection, { onClose }: { onClose?: () => unknown } = {}) {
     this.conn = conn;
@@ -203,6 +204,7 @@ export async function launchChromium({
   });
   await browser.init();
   browser.process = proc;
+  browser.wsUrl = wsUrl;
   return browser;
 }
 

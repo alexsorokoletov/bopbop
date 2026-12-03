@@ -769,7 +769,10 @@
     // a form-submission control: a click on it must change something (L012)
     const submit = e.closest('input[type=submit],input[type=image],button');
     const submits = !!submit && !!submit.form && (submit.localName !== 'button' || (submit.getAttribute('type') || 'submit').toLowerCase() === 'submit');
-    return { x, y, healed: r.healed, covered, submits };
+    // name and box: for bopbop's own pointer overlay ("Clicking 'Save'")
+    const name = clip(accName(e, role(e) || e.localName) || textOf(e, 40), 40);
+    const rect = { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height };
+    return { x, y, healed: r.healed, covered, submits, name, rect };
   }
 
   function describe(e) {
@@ -861,7 +864,8 @@
 
   function info(ref) {
     const e = el(ref);
-    return { tag: e.localName, type: e.type || null, role: role(e), multiple: !!e.multiple };
+    const r = role(e);
+    return { tag: e.localName, type: e.type || null, role: r, multiple: !!e.multiple, name: clip(accName(e, r || e.localName) || '', 40) };
   }
 
   // ---- text extraction ----
@@ -978,13 +982,19 @@
     return false;
   }
 
+  // bopbop's own "agent working" overlay (its host element in the light DOM) is not a change of the page
+  const OVERLAY_TAG = 'bopbop-overlay';
+  const ownMutation = (m) =>
+    /** @type {Element} */ (m.target).localName === OVERLAY_TAG ||
+    (m.type === 'childList' && [...m.addedNodes, ...m.removedNodes].every((n) => /** @type {Element} */ (n).localName === OVERLAY_TAG));
+
   // Resolve when the DOM has had no mutations for `quiet` ms and no busy indicator shows (cap `max`).
   function settle({ quiet = 150, max = 2000 } = {}) {
     return new Promise((res) => {
       const t0 = performance.now();
       let last = t0;
-      const mo = new MutationObserver(() => {
-        last = performance.now();
+      const mo = new MutationObserver((ms) => {
+        if (!ms.every(ownMutation)) last = performance.now();
       });
       mo.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
       const iv = setInterval(() => {
@@ -1125,7 +1135,7 @@
       // our own password-manager opt-out attributes (shield) are not an effect of the click
       const ours = /^data-(1p-ignore|lpignore|bwignore|form-type|protonpass-ignore)$/;
       new MutationObserver((ms) => {
-        for (const m of ms) if (!(m.type === 'attributes' && ours.test(m.attributeName))) mutations++;
+        for (const m of ms) if (!(m.type === 'attributes' && ours.test(m.attributeName)) && !ownMutation(m)) mutations++;
       }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
     }
     return `${mutations}|${location.href}|${document.title}`;

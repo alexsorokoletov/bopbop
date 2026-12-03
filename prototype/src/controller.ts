@@ -14,6 +14,7 @@ import { DEFAULT_PORT, SLOTS } from './relay.ts';
 import { DEVICES, NETWORKS } from './emulation.ts';
 import { showCookies, redact, redactHeader, kb, durMs, phases } from './network.ts';
 import { packageVersion } from './version.ts';
+import { actionLabel, type Overlay } from './overlay.ts';
 
 /** Origin allowlist matcher; null = allow all. Fails closed on unparsable URLs. */
 export function makeAllow(globs: string[] | null | undefined): Allow {
@@ -139,6 +140,8 @@ export interface ControllerOptions {
   label?: string;
   /** The agent's tab group color, kept across a reconnect. Default purple. */
   color?: GroupColor;
+  /** The "agent working" overlay driver; shared by the controllers of one server (it outlives a reconnect). */
+  overlay?: Overlay | null;
 }
 
 const OUTDATED_EXTENSION =
@@ -243,12 +246,14 @@ export class Controller {
   #used: string[] = []; // tabs that were current, oldest first: a closed current tab hands over to the one before it
   allow: Allow;
   popups: { sid: string; opener: string | undefined }[];
+  overlay: Overlay | null;
 
   constructor(
     browser: CDPBrowser,
-    { allow = null, deny = null, front = true, window = null, keepTabs = false, project, label, color = 'purple' }: ControllerOptions = {},
+    { allow = null, deny = null, front = true, window = null, keepTabs = false, project, label, color = 'purple', overlay = null }: ControllerOptions = {},
   ) {
     this.browser = browser;
+    this.overlay = overlay;
     // The relay port's slot (9333 = 0); a pinned port outside the slots uses its last two digits.
     const fromBase = (browser.port ?? DEFAULT_PORT) - DEFAULT_PORT;
     const slot = fromBase >= 0 && fromBase < SLOTS ? fromBase : Math.max(0, ((browser.port ?? 0) % 100) - 1);
@@ -395,6 +400,7 @@ export class Controller {
         throw new Error(`tab ${sid} shows the browser page ${url}: navigate it to a web page or pick another tab (tabs list, tab=)`, { cause: e });
       });
       const tab = new Tab(this.browser, ent.targetId, session, { allow: this.allow, deny: this.deny });
+      tab.overlay = this.overlay;
       await tab.init();
       ent.tab = tab;
     }
@@ -598,10 +604,16 @@ export class Controller {
     return closed.size;
   }
 
+  // the overlay's scan wave runs down the page while the agent reads it
+  #reading(tab: Tab) {
+    return this.overlay?.show(tab, { state: 'acting', label: actionLabel('read'), scan: -1 });
+  }
+
   // ---- snapshot ----
   async snapshot(opts: SnapOpts = {}) {
     const tab = await this.tab(opts.tab);
     opts = await this.#refOpt(tab, opts);
+    await this.#reading(tab);
     const snap = await tab.snapshot(opts);
     if (!opts.ref && !opts.search && !opts.viewport)
       tab.lastSnapshot = { lines: snap.lines, url: snap.url, mode: opts.mode, scope: opts.scope, modal: snap.modal?.ref };
@@ -862,7 +874,9 @@ export class Controller {
     }
     if (st.click_xy !== undefined) {
       const [x, y] = st.click_xy;
+      await this.overlay?.show(tab, { state: 'acting', label: actionLabel('click'), x, y });
       await tab.mouseClick(x, y, { button: st.button, count: st.count });
+      this.overlay?.click(tab);
       return '';
     }
     if (st.scroll !== undefined) return await this.#scroll(tab, st);
@@ -891,6 +905,7 @@ export class Controller {
   async #scroll(tab: Tab, st: Step) {
     const ref = st.scroll === 'page' || st.scroll === '' ? null : st.scroll;
     const fid = ref ? tab.frameForRef(ref) : tab.mainId;
+    await this.overlay?.show(tab, { state: 'acting', label: actionLabel('scroll'), scan: (st.dy ?? 0.8) < 0 ? -1 : 1 });
     if (!st.until) {
       const r = await tab.call(fid, 'scroll', [{ ref, dy: st.dy ?? 0.8, to: st.to }]);
       return `moved ${r.moved}px${r.atEnd ? ' (end)' : ''}`;
@@ -1005,6 +1020,7 @@ export class Controller {
   async text(opts: TabArg & { ref?: string; format?: string; maxChars?: number; offset?: number }) {
     const tab = await this.tab(opts.tab);
     opts = await this.#refOpt(tab, opts);
+    await this.#reading(tab);
     const fid = opts.ref ? tab.frameForRef(opts.ref) : tab.mainId;
     if (opts.format === 'markdown') return tab.call(fid, 'markdown', [{ ref: opts.ref, maxChars: opts.maxChars }]);
     const r = await tab.call(fid, 'text', [{ ref: opts.ref, maxChars: opts.maxChars || 20000, offset: opts.offset || 0 }]);
