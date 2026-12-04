@@ -664,3 +664,47 @@ test('a script world that comes back empty: old refs fail clearly, new refs work
   assert.doesNotMatch(out, /✗/, out);
   assert.equal(await c.evaluate({ expression: 'document.getElementById("u").value' }), 'new');
 });
+
+test('a ref in an out-of-process frame works at once after a re-attach whose frame setup takes over a second', async () => {
+  await oopifPage(async (url) => {
+    const snap = await c.navigate(`${url}?slowoopif-now`);
+    const code = refOf(snap, /textbox "Coupon code"/);
+    assert.match(code || '', /^f\d+e\d+$/, snap);
+    const tab = await c.tab();
+    assert.ok(await released());
+    const conn = browser.conn;
+    const send = conn.send;
+    let slow = true;
+    conn.send = (m, p, s) =>
+      slow && m === 'Runtime.enable' && s && s !== tab.root.id ? ((slow = false), sleep(1800).then(() => send.call(conn, m, p, s))) : send.call(conn, m, p, s);
+    try {
+      // no pause: the act (a running tool call) re-attaches and uses the frame's ref while the frame is still being set up
+      const { text } = await runCall({ expired: false }, () => c.act([{ type: code, text: 'XO-3' }]));
+      assert.doesNotMatch(text, /✗|stale|unknown ref|gone/, text);
+    } finally {
+      conn.send = send;
+    }
+  });
+});
+
+test('kept response bodies stay at most 30 across many release cycles (older ones are let go)', async () => {
+  await c.navigate(`${srv.base}/login-form/?manybodies`);
+  const tab = await c.tab();
+  const entry = (id, body) => ({ id, method: 'GET', url: `${srv.base}/${id}`, type: 'Fetch', ts: 1, session: tab.root, status: 200, end: 1, size: 10, body });
+  // bodies kept by earlier release cycles (their entries are still in the network list), then one new response
+  for (let i = 0; i < 50; i++) tab.network.set(`old-${i}`, entry(`old-${i}`, { body: 'old', base64Encoded: false }));
+  tab.network.set('new-1', entry('new-1'));
+  const conn = tab.root.conn;
+  const send = conn.send;
+  conn.send = (m, p, s) =>
+    m === 'Network.getResponseBody' && p.requestId === 'new-1' ? Promise.resolve({ body: 'fresh', base64Encoded: false }) : send.call(conn, m, p, s);
+  try {
+    assert.ok(await released());
+  } finally {
+    conn.send = send;
+  }
+  const kept = [...tab.network.values()].filter((e) => e.body);
+  assert.ok(kept.length <= 30, `kept ${kept.length} bodies`);
+  assert.equal(tab.network.get('new-1').body?.body, 'fresh', 'the newest body is kept');
+  assert.equal(tab.network.get('old-0').body, undefined, 'the oldest body is let go');
+});
