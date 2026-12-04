@@ -7,6 +7,7 @@
   const refOf = new WeakMap(); // Element -> number
   const byNum = new Map(); // number -> {ref: WeakRef<Element>, fp: fingerprint}
   let seq = 0;
+  let resetUpTo = 0; // refs up to this number were given out by a world that is gone (see reset)
 
   const INTERACTIVE = new Set([
     'link',
@@ -551,7 +552,8 @@
   function resolve(ref) {
     const n = numOf(ref);
     const ent = byNum.get(n);
-    if (!ent) return { el: null, error: `unknown ref ${ref}` };
+    if (!ent)
+      return { el: null, error: n <= resetUpTo ? `ref ${ref}: refs were reset when bopbop let go of the tab; take a new snapshot` : `unknown ref ${ref}` };
     const el = ent.ref.deref();
     if (el && el.isConnected) return { el };
     if (!ent.fp) return { el: null, error: `ref ${ref} is stale` };
@@ -1579,7 +1581,16 @@
     return { x: b.left, y: b.top, w: b.width, h: b.height };
   }
 
+  /** The script world came back empty after a release (Chrome before 156): refs up to n were given out by the old
+   *  one. They fail clearly, and new refs start after them (an old ref never points at another element). */
+  function reset(n) {
+    seq = Math.max(seq, n);
+    resetUpTo = Math.max(resetUpTo, n);
+  }
+
   globalThis.__bbm = {
+    seq: () => seq,
+    reset,
     putFiles,
     fileInputIn,
     perf,

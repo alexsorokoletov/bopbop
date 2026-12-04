@@ -1,7 +1,7 @@
 // Idle detach (extension mode): Chrome shows "bopbop relay started debugging this browser" while the debugger is on
 // any tab. The server lets go of its tabs after BBM_IDLE_DETACH_MS with no command and attaches again on the next
 // one, so the agent sees no difference: refs, console messages and dialogs keep working.
-import { test, before, after } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
@@ -16,6 +16,10 @@ import { launchWithExtension } from '../helpers/extension.mjs';
 const PORT = 9397;
 const IDLE = 500;
 let srv, chromium, browser, c, swEval;
+// Chrome 156+ keeps bopbop's script world (agent and refs) across a release; Chromium 141 gives an empty one, and then
+// old refs fail with RESET and idle detach turns off. Found out once, at the start: tests expect what this Chrome does.
+let KEEPS = true;
+const RESET = /refs were reset when bopbop let go of the tab; take a new snapshot/;
 before(async () => {
   srv = await startServer({ port: 0 });
   const token = randomBytes(16).toString('hex');
@@ -25,7 +29,15 @@ before(async () => {
   swEval = chromium.swEval;
   c = new Controller(browser, { front: false, idleDetachMs: IDLE });
   await c.init();
+  await c.navigate(`${srv.base}/login-form/?probe`);
+  const ref = refOf(await c.snapshot({}), /textbox "Username"/);
+  if (!(await released())) throw new Error('probe: the tab was not released');
+  KEEPS = !RESET.test((await c.act([{ type: ref, text: 'probe' }])).text);
+  c.takeNotice();
+  console.log(`# this Chrome ${KEEPS ? 'keeps' : 'does not keep'} script worlds across a release`);
 });
+// a lost world turned idle detach off: each test starts with it on
+beforeEach(() => (c.idleDetachMs = IDLE));
 after(async () => {
   await browser?.close().catch(() => {});
   await chromium?.close();
@@ -42,7 +54,20 @@ const until = async (fn, ms = 3000) => {
 /** Tab ids with the debugger attached (by any extension: only ours runs here). */
 const attachedTabs = () => swEval('chrome.debugger.getTargets().then((ts) => ts.filter((t) => t.attached && t.tabId != null).map((t) => t.tabId))');
 const anyAttached = async () => (await attachedTabs()).length > 0;
-const released = () => until(async () => !(await anyAttached()), IDLE + 3000);
+const released = async () => {
+  // idle detach turned off (a lost script world): turn it on again and arm it (as a command would)
+  if (!c.idleDetachMs) {
+    c.idleDetachMs = IDLE;
+    browser.conn.onActivity();
+  }
+  return until(async () => !(await anyAttached()), IDLE + 3000);
+};
+/** True when the refs in out survived the release. A Chrome that does not keep script worlds fails them clearly. */
+const refsKept = (out) => {
+  if (KEEPS) assert.doesNotMatch(out, /✗|stale|unknown ref|gone/, out);
+  else assert.match(out, RESET, out);
+  return KEEPS;
+};
 const refOf = (snap, re) => new RegExp(re.source + String.raw`.*?\[((?:f\d+)?e\d+)\]`).exec(snap)?.[1];
 
 test('BBM_IDLE_DETACH_MS: default 10 s, 0 turns it off, junk falls back to the default', () => {
@@ -71,8 +96,8 @@ test('the next command attaches again, and refs from before the release still wo
     { type: user, text: LOGIN.username },
     { type: pass, text: LOGIN.password },
   ]);
-  assert.doesNotMatch(out, /✗|stale|unknown ref/, out);
   assert.ok(await anyAttached(), 'attached again');
+  if (!refsKept(out)) return;
   assert.equal(await (await c.tab()).evaluate('document.getElementById("u").value'), LOGIN.username);
   // the refs the act result shows keep working after the next release too
   assert.ok(await released());
@@ -118,7 +143,7 @@ test('refs inside a cross-origin (out-of-process) iframe work after the re-attac
     assert.match(code || '', /^f\d+e\d+$/, snap);
     assert.ok(await released());
     const { text: out } = await c.act([{ type: code, text: 'XO-1' }]);
-    assert.doesNotMatch(out, /✗|stale|unknown ref|gone/, out);
+    if (!refsKept(out)) return;
     assert.match(await c.snapshot({}), /textbox "Coupon code" \[f\d+e\d+\] = "XO-1"/);
   } finally {
     page.close();
@@ -227,7 +252,7 @@ test("the user's shared tab is released and taken back the same way, and stays o
   assert.ok((await attachedTabs()).includes(userTab));
   assert.ok(await released());
   const { text: out } = await c.act([{ type: user, text: 'bob' }], { tab: sid });
-  assert.doesNotMatch(out, /✗|stale|unknown ref/, out);
+  refsKept(out);
   assert.ok(await released());
   assert.ok(await swEval(`chrome.tabs.get(${userTab}).then(() => true, () => false)`), 'still open');
 });
@@ -261,8 +286,8 @@ test('an element the page inserts while released at the old place of a ref is ne
       '?insert',
       `() => document.getElementById('save').insertAdjacentHTML('beforebegin', '<button onclick="window.clicked = \\'delete\\'">Delete</button>')`,
     );
-    await c.act([{ click: save }]);
-    assert.equal(await c.evaluate({ expression: 'String(window.clicked)' }), 'save');
+    const { text } = await c.act([{ click: save }]);
+    assert.equal(await c.evaluate({ expression: 'String(window.clicked)' }), refsKept(text) ? 'save' : 'undefined');
   });
 });
 
@@ -273,7 +298,7 @@ test('a ref whose element the page replaced while released fails as stale instea
     assert.ok(await released());
     await inPage('?replace', `() => { document.getElementById('bar').innerHTML = '<button onclick="window.clicked = \\'delete\\'">Delete</button>'; }`);
     const { text } = await c.act([{ click: save }]);
-    assert.match(text, /stale/, text);
+    assert.match(text, KEEPS ? /stale/ : RESET, text);
     assert.equal(await c.evaluate({ expression: 'String(window.clicked)' }), 'undefined');
   });
 });
@@ -287,9 +312,9 @@ test('refs survive two releases with only console/network calls between them', a
   assert.ok(await released());
   await c.console({}); // re-attaches, but runs nothing in the page's script world
   await c.network({});
-  assert.ok(await released());
+  if (KEEPS) assert.ok(await released());
   const { text } = await c.act([{ type: user, text: 'twice' }]);
-  assert.doesNotMatch(text, /✗|stale|unknown ref/, text);
+  if (!refsKept(text)) return;
   assert.equal(await c.evaluate({ expression: 'document.getElementById("u").value' }), 'twice');
 });
 
@@ -545,7 +570,12 @@ test('the overlay heartbeat does not keep the debugger attached; a release ends 
     assert.equal(await anyAttached(), false, 'the heartbeat does not take the tab back');
     await tab.resume();
     const st = await tab.ov({ t: 'debug' });
-    assert.ok(st === null || st.state === 'idle', `overlay ended as idle, not left to lose its lease: ${JSON.stringify(st?.state)}`);
+    if (KEEPS) assert.ok(st === null || st.state === 'idle', `overlay ended as idle, not left to lose its lease: ${JSON.stringify(st?.state)}`);
+    else {
+      // an empty script world: the overlay code is gone, and the page shows no overlay
+      assert.equal(st, 'missing');
+      assert.ok(await until(async () => Number(await tab.evaluate('document.querySelectorAll("bopbop-overlay").length')) === 0, 4000), 'overlay removed');
+    }
   } finally {
     ov.stop();
     c.overlay = null;
@@ -597,6 +627,40 @@ test('an out-of-process frame whose setup takes over a second after the re-attac
       conn.send = send;
     }
     const { text } = await c.act([{ type: code, text: 'XO-2' }]);
-    assert.doesNotMatch(text, /✗|stale|unknown ref|gone/, text);
+    refsKept(text);
   });
+});
+
+test('a script world that comes back empty: old refs fail clearly, new refs work, idle detach turns off', async () => {
+  await c.navigate(`${srv.base}/login-form/?lostworld`);
+  const snap = await c.snapshot({});
+  const user = refOf(snap, /textbox "Username"/);
+  const tab = await c.tab();
+  // as Chromium 141 does: remove the agent from the world right before the release (any Chrome)
+  const conn = browser.conn;
+  const send = conn.send;
+  conn.send = async (m, p, s) => {
+    if (m === 'Target.detachFromTarget') {
+      conn.send = send;
+      await send.call(conn, 'Runtime.evaluate', { expression: 'delete globalThis.__bbm', contextId: tab.mainFrame.ctx }, tab.root.id);
+    }
+    return send.call(conn, m, p, s);
+  };
+  try {
+    assert.ok(await released());
+  } finally {
+    conn.send = send;
+  }
+  const { text } = await c.act([{ type: user, text: 'lost' }]);
+  assert.match(text, /✗ ref e\d+: refs were reset when bopbop let go of the tab; take a new snapshot/, text);
+  assert.match(c.takeNotice(), /while idle: refs were reset/);
+  assert.equal(c.idleDetachMs, 0, 'idle detach is off for the rest of the session');
+  await sleep(IDLE + 1000);
+  assert.ok(await anyAttached(), 'not released again');
+  // new refs never take an old number: an old ref cannot point at another element
+  const fresh = refOf(await c.snapshot({}), /textbox "Username"/);
+  assert.ok(+fresh.slice(1) > +user.slice(1), `${fresh} after ${user}`);
+  const { text: out } = await c.act([{ type: fresh, text: 'new' }]);
+  assert.doesNotMatch(out, /✗/, out);
+  assert.equal(await c.evaluate({ expression: 'document.getElementById("u").value' }), 'new');
 });
