@@ -285,8 +285,17 @@ export class Tab {
       const send = e.session === this.root ? this.#rawSend : (m: string, p: Json) => e.session.send(m, p);
       const r = await send('Network.getResponseBody', { requestId: e.id }).catch(() => null);
       // the limit holds for the decoded body: a gzip response can be far smaller on the wire
-      if (r && r.body.length <= KEEP_BODY_BYTES) e.body = { body: r.body, base64Encoded: r.base64Encoded };
+      if (r && r.body.length <= KEEP_BODY_BYTES) {
+        e.body = { body: r.body, base64Encoded: r.base64Encoded };
+        this.#trimBodies();
+      }
     }
+  }
+
+  /** At most KEEP_BODIES kept bodies across all release cycles: the oldest go first. */
+  #trimBodies() {
+    const kept = [...this.network.values()].filter((e) => e.body);
+    for (const e of kept.slice(0, -KEEP_BODIES)) delete e.body;
   }
 
   /** CDP listeners this Tab holds (tests: release cycles must not add any). */
@@ -410,7 +419,8 @@ export class Tab {
     await this.#enable(this.root, true);
     await this.#pruneFrames();
     // cross-origin frames attach as their own sessions a moment later: give them that moment, so their refs work.
-    // A frame slower than that still gets its prefix back when it comes (a new document forgets the saved ones).
+    // A frame takes its prefix back on attach (a ref then waits for its setup); one that attaches later than this
+    // still gets it back when it comes (a new document forgets the saved ones).
     for (let t0 = Date.now(); this.#savedPrefix.size && Date.now() - t0 < 1000;) await sleep(30);
     this.gaps = [...this.gaps.slice(-9), { from, to: Date.now() }];
     if (this.mainFrame && this.mainFrame.url !== url) this.events.push(`navigated ${this.mainFrame.url} (while bopbop was idle)`);
@@ -587,6 +597,9 @@ export class Tab {
       }
       if (targetInfo.type === 'iframe') {
         this.sessions.set(sessionId, child);
+        // an OOPIF frame back after a re-attach (its target id is its frame id): take its saved prefix now, so its
+        // refs resolve at once and wait for the frame's script world (#ctx), however long the setup takes
+        if (this.#savedPrefix.has(targetInfo.targetId)) this.#frame(targetInfo.targetId, child);
         try {
           await this.#setupSession(child, false);
         } catch {}
