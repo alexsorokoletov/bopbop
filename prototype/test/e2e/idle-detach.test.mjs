@@ -680,7 +680,7 @@ test('a ref in an out-of-process frame works at once after a re-attach whose fra
     try {
       // no pause: the act (a running tool call) re-attaches and uses the frame's ref while the frame is still being set up
       const { text } = await runCall({ expired: false }, () => c.act([{ type: code, text: 'XO-3' }]));
-      assert.doesNotMatch(text, /✗|stale|unknown ref|gone/, text);
+      refsKept(text);
     } finally {
       conn.send = send;
     }
