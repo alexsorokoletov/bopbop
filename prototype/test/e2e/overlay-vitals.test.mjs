@@ -1,6 +1,7 @@
 // Agent overlay and the page's Web Vitals: no layout shift, LCP not delayed, no measurable INP change at 1× CPU
 // and at most one frame at 6× CPU. The test app has its own costs (40 ms per click, 12 ms per key, a list
-// that grows and shifts); the same actions run with the overlay off and on, alternating, and medians compare.
+// that grows and shifts); the same actions run with the overlay off and on in adjacent pairs, and the median
+// of the per-pair differences compares (one run's INP is the worst of its interactions, in 8 ms steps: noise).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { launchChromium } from '../../src/cdp/browser.ts';
@@ -127,28 +128,42 @@ for (const [gl, cpu] of [
     `web vitals with the overlay at ${cpu}× CPU (${gl === 'sw' ? 'software GL' : 'default GL'}): same CLS, LCP not delayed, INP within ${cpu === 1 ? 'measurement noise' : 'one frame'}`,
     { timeout: 240000 },
     async () => {
-      const res = { off: [], on: [] };
-      for (let i = 0; i < 3; i++) for (const mode of ['off', 'on']) res[mode].push(await measure(ctx[gl], mode === 'on', cpu));
-      const sum = (m) => ({
-        inp: median(res[m].map((r) => r.inp)),
-        cls: median(res[m].map((r) => r.cls)),
-        shifts: median(res[m].map((r) => r.shifts)),
-        lcp: median(res[m].map((r) => r.lcp)),
-        // mean latency of all interactions of all runs: steadier than INP (the worst one, in 8 ms steps)
-        mean: +(res[m].reduce((a, r) => a + r.mean, 0) / res[m].length).toFixed(1),
-        runs: res[m].map((r) => r.inp).join('/'),
+      // Pairs: the two runs of a pair are adjacent, so a change in the machine's load (on CI, other test files run
+      // at the same time) changes both, and their difference cancels it; the median drops a pair that a load
+      // spike or a GC hit. Every other pair runs the overlay first, so a cost of the second run cancels too.
+      // 6x: 5 pairs, its INP varies most (CI off-only runs 48-88 ms); 1x: 3 pairs.
+      const pairs = [];
+      for (let i = 0; i < (cpu === 1 ? 3 : 5); i++) {
+        const p = {};
+        for (const mode of i % 2 ? ['on', 'off'] : ['off', 'on']) p[mode] = await measure(ctx[gl], mode === 'on', cpu);
+        pairs.push(p);
+      }
+      const side = (m) => ({
+        inp: median(pairs.map((p) => p[m].inp)),
+        cls: median(pairs.map((p) => p[m].cls)),
+        shifts: median(pairs.map((p) => p[m].shifts)),
+        lcp: median(pairs.map((p) => p[m].lcp)),
+        // mean latency of the interactions of a run: steadier than INP (the worst one, in 8 ms steps)
+        mean: +median(pairs.map((p) => p[m].mean)).toFixed(1),
       });
-      const off = sum('off'),
-        on = sum('on');
-      console.log(`vitals ${gl} ${cpu}x CPU: off ${JSON.stringify(off)} on ${JSON.stringify(on)}`);
+      const off = side('off'),
+        on = side('on');
+      const d = (k) => median(pairs.map((p) => p.on[k] - p.off[k]));
+      const dInp = d('inp'),
+        dMean = +d('mean').toFixed(1);
+      // every run: INP, mean, the worst interaction (event, input delay / processing / presentation delay ms)
+      const runs = pairs.map((p) => ({ off: [p.off.inp, +p.off.mean.toFixed(1), p.off.worst], on: [p.on.inp, +p.on.mean.toFixed(1), p.on.worst] }));
+      console.log(
+        `vitals ${gl} ${cpu}x CPU: off ${JSON.stringify(off)} on ${JSON.stringify(on)} median on-off: inp ${dInp} mean ${dMean} pairs ${JSON.stringify(runs)}`,
+      );
       assert.equal(on.shifts, off.shifts, 'the overlay adds no layout shift');
       assert.ok(Math.abs(on.cls - off.cls) < 0.001, `CLS ${off.cls} -> ${on.cls}`);
       assert.ok(on.lcp <= off.lcp * 1.2 + 16, `LCP ${off.lcp} -> ${on.lcp} ms`);
       // Event durations are rounded to 8 ms; a frame is 16.7 ms. 1x: no change beyond one 8 ms step (INP) and
       // 4 ms (mean); 6x: at most one frame.
       const [inpLimit, meanLimit] = cpu === 1 ? [8, 4] : [17, 17];
-      assert.ok(on.inp - off.inp <= inpLimit, `INP ${off.inp} -> ${on.inp} ms at ${cpu}x (limit +${inpLimit} ms)`);
-      assert.ok(on.mean - off.mean <= meanLimit, `mean interaction ${off.mean} -> ${on.mean} ms at ${cpu}x (limit +${meanLimit} ms)`);
+      assert.ok(dInp <= inpLimit, `INP +${dInp} ms at ${cpu}x, median of pairs (limit +${inpLimit} ms); off ${off.inp} on ${on.inp}`);
+      assert.ok(dMean <= meanLimit, `mean interaction +${dMean} ms at ${cpu}x, median of pairs (limit +${meanLimit} ms); off ${off.mean} on ${on.mean}`);
     },
   );
 }
