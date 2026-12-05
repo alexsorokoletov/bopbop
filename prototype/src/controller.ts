@@ -384,6 +384,7 @@ export class Controller {
 
   async #releaseIdle() {
     this.#idleTimer = null;
+    if (!this.idleDetachMs) return; // turned off after the timer was armed
     for (const ent of this.tabs.values()) {
       if (this.browser.conn.closed) return;
       // checked before each tab: a tool call may have started while the previous one was being released
@@ -472,6 +473,8 @@ export class Controller {
       });
       const tab = new Tab(this.browser, ent.targetId, session, { allow: this.allow, deny: this.deny });
       tab.overlay = this.overlay;
+      // this Chrome does not keep script worlds across a release: each release would reset the refs
+      tab.onWorldsLost = () => (this.idleDetachMs = 0);
       await tab.init();
       ent.tab = tab;
     }
@@ -841,7 +844,7 @@ export class Controller {
     for (const f of [tab.mainFrame, ...[...tab.frames.values()].filter((fr) => fr.id !== tab.mainFrameId)]) {
       if (!f) continue;
       const hit = await tab.call(f.id, 'locate', [v, f.prefix]).catch((e: Error) => {
-        if (/bad locator|stale|unknown ref/.test(e.message)) throw e;
+        if (/bad locator|stale|unknown ref|refs were reset/.test(e.message)) throw e;
         return null;
       });
       if (hit) {

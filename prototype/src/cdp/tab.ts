@@ -110,6 +110,8 @@ export interface WaitOpts {
 const AGENT = readFileSync(fileURLToPath(new URL('../page/agent.js', import.meta.url)), 'utf8');
 const OVERLAY = readFileSync(fileURLToPath(new URL('../page/overlay.js', import.meta.url)), 'utf8');
 const WORLD = '__bbm';
+/** [agent present, its last ref, the document's time origin]: run in bopbop's world at a release and a re-attach. */
+const WORLD_STATE = '[!!globalThis.__bbm, globalThis.__bbm?.seq?.() ?? 0, performance.timeOrigin]';
 // Frames of other extensions (password managers, ad blockers): the debugger may not touch them.
 // Chrome reports them as chrome-extension:// or with a masked URL (":").
 const foreignFrame = (url: string | undefined) => url === ':' || (url || '').startsWith('chrome-extension:');
@@ -175,6 +177,10 @@ export class Tab {
   #attaching: Promise<unknown> | null = null;
   #rawSend: CDPSession['send'];
   #savedPrefix = new Map<string, string>(); // frameId -> ref prefix of an OOPIF frame, given back when it attaches again
+  #worlds = new Map<string, { seq: number; origin: number }>(); // frameId -> last ref and document, noted at the release
+  /** A script world came back empty after a release (Chrome before 156 does not keep it): old refs are reset. */
+  onWorldsLost: (() => void) | null = null;
+  #lostNoted = false;
   #offs = new Map<string, (() => void)[]>(); // session id -> removes its CDP listeners
   #replayBefore = 0; // Runtime.enable on a new session repeats the stored console messages: those before this time were seen
 
@@ -220,8 +226,9 @@ export class Tab {
   }
 
   /** Releases the debugger (Chrome's "started debugging this browser" infobar goes away); the next command attaches
-   *  again (resume). Refs need no saving: Chrome keeps each frame's named script world, with the agent and its refs,
-   *  for the next session of the same extension (Page.createIsolatedWorld gives the same context back). */
+   *  again (resume). Refs need no saving: Chrome 156+ keeps each frame's named script world, with the agent and its
+   *  refs, for the next session of the same extension (Page.createIsolatedWorld gives the same context back).
+   *  An older Chrome gives an empty world: each frame's last ref is noted, so the resume can tell (#checkWorld). */
   suspend() {
     this.#suspending ??= this.#suspend().finally(() => (this.#suspending = null));
     return this.#suspending;
@@ -230,7 +237,8 @@ export class Tab {
   async #suspend() {
     if (this.suspended || this.closed) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([this.#keepBodies(), new Promise((r) => (timer = setTimeout(r, KEEP_BODIES_MS)))]);
+    this.#worlds.clear();
+    await Promise.race([Promise.all([this.#keepBodies(), this.#noteWorlds()]), new Promise((r) => (timer = setTimeout(r, KEEP_BODIES_MS)))]);
     clearTimeout(timer);
     // OOPIF frames come back with new sessions: their ref prefixes are noted now, before the detach reports their
     // sessions gone (and the frames dropped)
@@ -242,6 +250,30 @@ export class Tab {
     this.inflight.clear(); // their ends will not be reported
     this.suspended = true;
     this.#replayBefore = Date.now();
+  }
+
+  /** Each frame's last ref number and document (its time origin is the same in every world of the document). */
+  async #noteWorlds() {
+    await Promise.all(
+      [...this.frames].map(async ([id, f]) => {
+        if (!f.ctx) return;
+        const send = f.session === this.root ? this.#rawSend : (m: string, p: Json) => f.session.send(m, p);
+        const r = await send('Runtime.evaluate', { expression: WORLD_STATE, contextId: f.ctx, returnByValue: true }).catch(() => null);
+        const [, seq, origin] = r?.result?.value ?? [];
+        if (seq > 0) this.#worlds.set(id, { seq, origin });
+      }),
+    );
+  }
+
+  /** After a re-attach, before the agent goes in: a world without the agent in the same document came back empty.
+   *  Returns the last ref of the old world (the new agent starts after it), or 0. */
+  async #checkWorld(s: CDPSession, frameId: string, contextId: number): Promise<number> {
+    const old = this.#worlds.get(frameId);
+    if (!old) return 0;
+    this.#worlds.delete(frameId);
+    const r = await s.send('Runtime.evaluate', { expression: WORLD_STATE, contextId, returnByValue: true }).catch(() => null);
+    const [agent = true, , origin] = r?.result?.value ?? [];
+    return !agent && origin === old.origin ? old.seq : 0;
   }
 
   /** Chrome's Network agent keeps response bodies only while attached: read the recent text ones first. */
@@ -321,6 +353,7 @@ export class Tab {
     if (!this.suspended) return;
     const from = this.#replayBefore;
     const url = this.mainFrame?.url;
+    this.#lostNoted = false;
     this.#attaching = this.browser.attach(this.targetId).then((s) => {
       // the relay names a tab's session after the tab, so the listeners on this.root hear the new session
       if (s.id !== this.root.id) throw new Error(`re-attach gave session ${s.id}, not ${this.root.id}`);
@@ -619,13 +652,25 @@ export class Tab {
       if (!errorPage) {
         try {
           const { executionContextId } = await isolatedWorld(s, node.frame.id);
+          const lost = await this.#checkWorld(s, node.frame.id, executionContextId);
           await s.send('Runtime.evaluate', { expression: this.agentSrc, contextId: executionContextId });
+          if (lost) {
+            await s.send('Runtime.evaluate', { expression: `globalThis.__bbm.reset(${lost})`, contextId: executionContextId });
+            this.#lostWorld();
+          }
           f.ctx = f.ctx || executionContextId;
         } catch {}
       }
       for (const c of node.childFrames || []) await visit(c, node.frame.id);
     };
     await visit(frameTree, isRoot ? null : undefined);
+  }
+
+  #lostWorld() {
+    if (this.#lostNoted) return; // once per re-attach, not once per frame
+    this.#lostNoted = true;
+    this.events.push('refs were reset when bopbop let go of the tab (this Chrome does not keep them); take a new snapshot');
+    this.onWorldsLost?.();
   }
 
   #dropDescendants(id: string) {
