@@ -1,0 +1,7 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Signing in…</title></head>
+<body><p>Signing in…</p>
+<script>
+  const name = new URLSearchParams(location.search).get('name');
+  new BroadcastChannel('acme-sso').postMessage({ type: 'signed-in', name });
+  setTimeout(() => window.close(), 200);
+</script></body></html>
