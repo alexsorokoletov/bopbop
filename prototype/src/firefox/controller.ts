@@ -54,7 +54,7 @@ const MODIFIER_KEYS: [keyof ModifierFlags, string][] = [
   ['metaKey', KEYS.Meta],
 ];
 /** act's modifiers (["Shift", "Meta"]...) as event flags; undefined when there are none. Unknown names are refused. */
-export function modifierFlags(list: string[] | undefined): ModifierFlags | undefined {
+function modifierFlags(list: string[] | undefined): ModifierFlags | undefined {
   if (!list?.length) return undefined;
   const f: ModifierFlags = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false };
   for (const m of list) {
@@ -1455,7 +1455,7 @@ export class FirefoxController {
 }
 
 /** Width and height of a JPEG (SOF marker). */
-export function jpegSize(b: Buffer): { width: number; height: number } {
+function jpegSize(b: Buffer): { width: number; height: number } {
   let i = 2;
   while (i + 9 < b.length) {
     if (b[i] !== 0xff) {

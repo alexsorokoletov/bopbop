@@ -9,12 +9,12 @@ export interface BidiContext {
   originalOpener?: string | null;
 }
 
-export type BidiEvaluation =
+type BidiEvaluation =
   | { type: 'success'; result: { type: string; value?: unknown; sharedId?: string; handle?: string }; realm: string }
   | { type: 'exception'; exceptionDetails: { text: string }; realm: string };
 
 export type BidiPointerAction = { type: 'pointerMove'; x: number; y: number; duration?: number } | { type: 'pointerDown' | 'pointerUp'; button: number };
-export type BidiKeyAction = { type: 'keyDown' | 'keyUp'; value: string };
+type BidiKeyAction = { type: 'keyDown' | 'keyUp'; value: string };
 export type BidiInputSource =
   | { type: 'pointer'; id: string; parameters: { pointerType: 'mouse' }; actions: BidiPointerAction[] }
   | { type: 'key'; id: string; actions: BidiKeyAction[] }

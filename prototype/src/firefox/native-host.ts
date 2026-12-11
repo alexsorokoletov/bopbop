@@ -10,7 +10,7 @@ import { TOKEN_FILE, relayToken } from '../relay.ts';
 export const FIREFOX_EXTENSION_ID = 'bopbop@bopbop.dev';
 
 /** Firefox's per-user NativeMessagingHosts folder, or null (Windows, unknown platform). */
-export function firefoxHostDir(home = homedir(), platform = process.platform): string | null {
+function firefoxHostDir(home = homedir(), platform = process.platform): string | null {
   if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'Mozilla', 'NativeMessagingHosts');
   if (platform === 'linux') return join(home, '.mozilla', 'native-messaging-hosts');
   return null;
