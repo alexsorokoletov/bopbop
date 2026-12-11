@@ -445,6 +445,9 @@ export class Tab {
       }
       if (context.name !== WORLD) return;
       const f = this.#frame(fid, s);
+      // back after a re-attach: the setup first checks the world (an older Chrome gives an empty one and the old
+      // refs must fail as reset), then hands the world out; a ref call waiting for it must not run before that
+      if (this.#worlds.has(fid)) return;
       f.ctx = context.id;
       f.session = s;
       for (const w of this.ctxWaiters.splice(0)) w();
@@ -672,7 +675,10 @@ export class Tab {
             this.#lostWorld();
           }
           f.ctx = f.ctx || executionContextId;
-        } catch {}
+          for (const w of this.ctxWaiters.splice(0)) w();
+        } catch {
+          this.#worlds.delete(node.frame.id); // later worlds of this frame are handed out as they come
+        }
       }
       for (const c of node.childFrames || []) await visit(c, node.frame.id);
     };
