@@ -746,18 +746,22 @@ export class Controller {
   async act(steps: Step[], { snapshot: snapMode = 'diff', tab: sid }: { snapshot?: string; tab?: string } = {}) {
     let tab = await this.tab(sid);
     let curSid = this.byTarget.get(tab.targetId)!;
+    let opener = this.#openers.get(curSid); // read now: the map forgets a popup once it closes
     tab.events = [];
-    // The current tab closed (a sign-in popup closes itself after the choice): continue on the tab now current.
+    // The popup this batch runs on closed (a sign-in popup closes itself after the choice): continue on the tab that
+    // opened it. Any other tab that closes ends the batch, as before: the next steps never go to an unrelated tab.
     const closed = async (waitMs: number) => {
       const deadline = Date.now() + waitMs;
       while (this.tabs.has(curSid)) {
         if (Date.now() >= deadline) return false;
         await new Promise((r) => setTimeout(r, 50));
       }
+      if (!opener || !this.tabs.has(opener)) return false;
       const gone = curSid;
       const events = tab.events;
-      tab = await this.tab(this.current ?? undefined);
-      curSid = this.byTarget.get(tab.targetId)!;
+      tab = await this.tab(opener);
+      curSid = opener;
+      opener = this.#openers.get(curSid);
       tab.events = [...new Set([...events, ...tab.events, `tab ${gone} closed; back on tab ${curSid}`])];
       await tab.settle({ max: 3000 }).catch(() => {});
       return true;
@@ -789,6 +793,7 @@ export class Controller {
           this.#setCurrent(p.sid);
           tab = await this.tab(p.sid);
           curSid = p.sid;
+          opener = p.opener;
           await this.#front(p.sid);
           await tab.settle({ max: 3000 });
           tab.events.push(`switched to new tab ${p.sid}`);

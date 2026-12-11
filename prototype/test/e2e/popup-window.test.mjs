@@ -60,3 +60,21 @@ test('a page that asks for a verification code tells the agent to let the user e
   assert.match(out, /ask the user to enter it in this tab/);
   assert.doesNotMatch(await c.navigate(`${srv.base}/login-form/`), /verification code/);
 });
+
+test('a pop-up the agent targets by id closes: later steps run on its opener, never on the current tab', async () => {
+  const opener = await c.newTab(`${srv.base}/oauth-popup/`);
+  const opened = await c.act([{ click: 'text=Continue with Acme ID' }], { snapshot: 'none' });
+  assert.equal(opened.ok, true, opened.text);
+  const popup = c.current;
+  const other = await c.newTab(`${srv.base}/login-form/`); // now the current tab
+  c.current = other;
+  const r = await within(
+    15000,
+    c.act([{ click: 'text=Pat Example' }, { wait: 'text=Signed in as Pat Example' }], { tab: popup, snapshot: 'full' }),
+    'targeted pop-up close',
+  );
+  assert.match(r.text, new RegExp(`tab ${popup} closed; back on tab ${opener}`));
+  assert.match(r.text, /Signed in as Pat Example/, 'the result shows the opener');
+  assert.doesNotMatch(r.text, /login-form/, 'never the unrelated current tab');
+  assert.equal(c.current, other, 'the current tab is unchanged');
+});
