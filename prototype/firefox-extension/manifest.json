@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "bopbop",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Lets your local AI agent (Claude Code, Codex, Cursor) use Firefox in its own tab group, through the bopbop MCP server on your computer. Local only.",
   "homepage_url": "https://bopbop.dev",
   "browser_specific_settings": {
