@@ -3,9 +3,10 @@
 // Limits: the page can see the override; a dialog opened before document_start is not covered.
 (() => {
   const html = () => document.documentElement;
+  // the policy the agent set in this document, else the tab's answer the add-on gave at document start
   const policy = () => {
     try {
-      return JSON.parse(html()?.dataset.bbmDialog || 'null');
+      return JSON.parse(html()?.dataset.bbmDialog || 'null') ?? window.__bbmDialogDefault ?? null;
     } catch {
       return null;
     }
@@ -20,6 +21,7 @@
   (window.__bbmUnhooks ??= []).push(() => {
     Object.assign(window, native);
     delete html()?.dataset.bbmDialog;
+    delete window.__bbmDialogDefault;
     delete html()?.dataset.bbmDialogLog;
   });
   window.alert = function (message) {

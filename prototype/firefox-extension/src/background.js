@@ -28,6 +28,7 @@ class Session {
     this.ready = false;
     this.bidi = false;
     this.tabs = new Set();
+    this.dialogAccept = new Map(); // tabId -> the agent's dialog answer, for the tab's next documents
     this.groupByWindow = new Map();
     this.label = '';
     this.color = 'purple';
@@ -114,13 +115,19 @@ class Session {
     }
     const { id, method, params = {} } = msg;
     const fn = commands[method];
+    // The reply goes only to the connection the command came from: after a reconnect the server's request ids start
+    // again, so a late reply on the new connection would answer another request.
+    const from = this.ws;
+    const reply = (m) => {
+      if (this.ws === from) this.send(m);
+    };
     try {
       if (!fn) throw new Error(`unknown command ${method}`);
       if (params.tabId != null && !this.tabs.has(params.tabId)) throw new Error(`tab ${params.tabId} is not a tab of this session`);
       const result = await fn(this, params);
-      this.send({ id, result: result === undefined ? null : result });
+      reply({ id, result: result === undefined ? null : result });
     } catch (e) {
-      this.send({ id, error: String(e?.message || e) });
+      reply({ id, error: String(e?.message || e) });
     }
   }
 
@@ -169,6 +176,11 @@ class Session {
     if (keep.length) await browser.tabs.ungroup(keep).catch(() => {});
     if (close.length) await browser.tabs.remove(close).catch(() => {});
   }
+}
+
+// Runs in the page world before dialogs-main.js: its answer until the agent sets a policy in the document.
+function setDialogDefault(accept) {
+  window.__bbmDialogDefault = { accept };
 }
 
 // Runs in the page world: undoes dialogs-main.js and popup-main.js (newest first, so the natives come back last).
@@ -227,7 +239,14 @@ browser.webNavigation.onCommitted.addListener((d) => {
   // Launched BiDi answers native prompts itself; attached BiDi (the user's profile) keeps the shim.
   // BiDi clicks are trusted and open real popups (tabs.onCreated reports them): the page keeps its own window.open.
   const s = owner.get(d.tabId);
-  const main = [...(s.bidi && !s.dialogShim ? [] : ['dialogs-main.js']), ...(s.bidi ? [] : ['popup-main.js']), 'timers-main.js'];
+  const shim = !s.bidi || s.dialogShim;
+  // the shim's answer until the agent sets one in this document: the tab's last answer (accept, as the server, by
+  // default); prompt text never carries over to another document
+  if (shim)
+    browser.scripting
+      .executeScript({ target, world: 'MAIN', injectImmediately: true, func: setDialogDefault, args: [s.dialogAccept.get(d.tabId) ?? true] })
+      .catch(() => {});
+  const main = [...(shim ? ['dialogs-main.js'] : []), ...(s.bidi ? [] : ['popup-main.js']), 'timers-main.js'];
   browser.scripting.executeScript({ target, files: main, world: 'MAIN', injectImmediately: true }).catch(() => {});
   if (!s.bidi) browser.scripting.executeScript({ target, files: ['popup-iso.js'], injectImmediately: true }).catch(() => {});
 });
@@ -373,6 +392,7 @@ const commands = {
   },
   call: (s, { tabId, frameId = 0, ns = '__bbm', fn, args = [] }) => {
     if (ns !== '__bbm' && ns !== '__bbmSynth') throw new Error('bad namespace');
+    if (ns === '__bbmSynth' && fn === 'setDialogPolicy' && frameId === 0) s.dialogAccept.set(tabId, !!args[0]?.accept);
     return call(tabId, frameId, ns, String(fn), args);
   },
   // the frameId of the iframe element `ref` in frame `frameId` (or -1)

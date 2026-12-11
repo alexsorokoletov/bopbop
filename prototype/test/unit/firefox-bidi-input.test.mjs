@@ -417,17 +417,24 @@ test('extension skips dialogs-main.js only in launched BiDi sessions, including 
   sessions[1].adopt(8);
   commands['input.backend'](sessions[0], { bidi: true });
   for (const tabId of [7, 8]) for (const frameId of [0, 9]) committed[0]({ tabId, frameId });
-  for (const p of injections.filter((x) => x.world === 'MAIN')) assert.equal(p.files.includes('dialogs-main.js'), p.target.tabId === 8);
-  assert.equal(injections.filter((x) => x.world === 'MAIN').length, 4);
+  const files = (x) => x.world === 'MAIN' && x.files;
+  for (const p of injections.filter(files)) assert.equal(p.files.includes('dialogs-main.js'), p.target.tabId === 8);
+  assert.equal(injections.filter(files).length, 4);
+  // the dialog default goes only where the shim goes
+  assert.deepEqual(
+    injections.filter((x) => x.func).map((x) => x.target.tabId),
+    [8, 8],
+  );
   // BiDi clicks are trusted and open real popups: the page keeps its own window.open (and the WindowProxy it returns)
-  const hooked = (tabId) => injections.some((p) => p.target.tabId === tabId && (p.files.includes('popup-main.js') || p.files.includes('popup-iso.js')));
+  const hooked = (tabId) =>
+    injections.some((p) => p.target.tabId === tabId && p.files && (p.files.includes('popup-main.js') || p.files.includes('popup-iso.js')));
   assert.equal(hooked(7), false, 'BiDi tab: no popup hook');
   assert.equal(hooked(8), true, 'extension-only tab: synthetic clicks need the popup hook');
   // attached BiDi (the user's profile): native prompts are not reliable there, so the shim stays
   injections.length = 0;
   commands['input.backend'](sessions[0], { bidi: true, dialogShim: true });
   committed[0]({ tabId: 7, frameId: 0 });
-  assert.ok(injections.find((x) => x.world === 'MAIN').files.includes('dialogs-main.js'));
+  assert.ok(injections.find((x) => x.world === 'MAIN' && x.files).files.includes('dialogs-main.js'));
   assert.equal(hooked(7), false, 'attached BiDi tab: no popup hook either');
   commands['input.backend'](sessions[0], { bidi: true });
   const attributes = new Map(),
@@ -905,4 +912,75 @@ test('extension: a page that changes its history while it loads still waits for 
   const r = await settle(h.commands.navigate(h.sessions[0], { tabId: 5, url: 'http://127.0.0.1:1/spa' }), 300);
   assert.equal(r, 'stalled', 'the history change of the loading page did not end the wait');
   h.fire('onCompleted', { url: 'http://127.0.0.1:1/spa' });
+});
+
+test('a reply to a command from an old connection never goes out on the new one', async () => {
+  const h = addonHarness();
+  const s = h.sessions[0];
+  const sock = () => {
+    const out = [];
+    return { readyState: 1, out, send: (m) => out.push(JSON.parse(m)), close() {} };
+  };
+  const old = sock();
+  s.ws = old;
+  s.ready = true;
+  let finish;
+  h.commands.slow = () => new Promise((r) => (finish = r));
+  const pending = s.onMessage(JSON.stringify({ id: 1, method: 'slow', params: {} }));
+  const fresh = sock();
+  s.ws = fresh; // the server reconnected (its request ids start again at 1)
+  finish('old page data');
+  await pending;
+  assert.deepEqual(fresh.out, [], 'the new connection got no stale reply');
+  assert.deepEqual(old.out, [], 'the closed connection gets nothing either');
+});
+
+test('a new document of an agent tab starts with the tab dialog answer (accept by default, dismiss after a dismiss)', async () => {
+  const h = addonHarness();
+  const s = h.sessions[0];
+  s.adopt(7);
+  const commit = () => {
+    h.injections.length = 0;
+    for (const fn of h.listeners.committed) fn({ tabId: 7, frameId: 0, url: 'http://127.0.0.1:1/' });
+    return h.injections.find((p) => p.func && p.world === 'MAIN' && Array.isArray(p.args));
+  };
+  assert.equal(commit().args[0], true, 'the default answer is accept, as the server');
+  await h.commands.call(s, { tabId: 7, frameId: 0, ns: '__bbmSynth', fn: 'setDialogPolicy', args: [{ accept: false, text: 'secret' }] }).catch(() => {});
+  const p = commit();
+  assert.equal(p.args[0], false, 'a dismiss carries over');
+  assert.equal(p.args.length, 1, 'the text does not');
+});
+
+test('the dialog shim uses the default answer until the agent sets a policy in that document', () => {
+  const dataset = {};
+  const win = { document: { documentElement: { dataset } } };
+  win.window = win;
+  vm.createContext(win);
+  vm.runInContext('window.__bbmDialogDefault = { accept: true };', win);
+  vm.runInContext(readFileSync(new URL('../../firefox-extension/src/dialogs-main.js', import.meta.url), 'utf8'), win);
+  assert.equal(vm.runInContext('confirm("x")', win), true, 'the default answer');
+  assert.equal(vm.runInContext('prompt("x", "d")', win), 'd', 'no text carried over: the page default');
+  dataset.bbmDialog = JSON.stringify({ accept: false });
+  assert.equal(vm.runInContext('confirm("x")', win), false, 'the policy set in this document wins');
+});
+
+test('a modifier click that navigates releases the keys on the context it pressed them in, without a new mapping', async (t) => {
+  const { checkBidiCommand } = await import('../../src/firefox/deadline.ts');
+  const { runCall } = await import('../../src/call.ts');
+  const { c, bidi, sent, emit } = await fixture(t);
+  const state = { expired: false };
+  const send = bidi.send.bind(bidi);
+  bidi.send = async (method, params) => {
+    checkBidiCommand(method);
+    const r = await send(method, params);
+    if (method === 'input.performActions' && params.actions[0].type === 'pointer') {
+      void emit('browsingContext.navigationStarted', { context: 'top-7' }); // the click navigated: the cached context is gone
+      state.expired = true;
+    }
+    return r;
+  };
+  await runCall(state, () => c.act([{ click: 'e1', modifiers: ['Shift'] }], { snapshot: 'none' }));
+  const release = sent.find((x) => x.method === 'input.releaseActions');
+  assert.ok(release, sent.map((x) => x.method).join());
+  assert.equal(release.params.context, 'top-7');
 });

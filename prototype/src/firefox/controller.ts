@@ -348,20 +348,20 @@ export class FirefoxTab implements OverlayTab {
   async #withModifiers<T>(mods: ModifierFlags | undefined, fn: () => Promise<T>): Promise<T> {
     const keys = mods ? MODIFIER_KEYS.filter(([flag]) => mods[flag]).map(([, key]) => key) : [];
     if (!keys.length) return fn();
+    const c = this.#controller!;
+    // the context now: a click that navigates drops the cached mapping, and a new mapping is not allowed past the deadline
+    const context = await c.bidiMap!.get(this.tabId);
     try {
       // inside the try: a key down that reached Firefox but lost its reply is released too
-      await this.#actions([{ type: 'key', id: 'kbd', actions: keys.map((value) => ({ type: 'keyDown' as const, value })) }]);
+      await c.bidi!.send('input.performActions', {
+        context,
+        actions: [{ type: 'key', id: 'kbd', actions: keys.map((value) => ({ type: 'keyDown' as const, value })) }],
+      });
       return await fn();
     } finally {
       // releaseActions lifts every held key and button, and still goes out after the call's deadline
-      await this.#releaseInput();
+      await c.bidi!.send('input.releaseActions', { context });
     }
-  }
-
-  async #releaseInput() {
-    const c = this.#controller!;
-    const context = await c.bidiMap!.get(this.tabId);
-    await c.bidi!.send('input.releaseActions', { context });
   }
 
   async press(fid: number, combo: string) {
