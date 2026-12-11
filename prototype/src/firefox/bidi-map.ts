@@ -64,12 +64,14 @@ export class FirefoxBidiMap {
     const generations = new Map(this.#generations);
     let matched: string | undefined;
     try {
-      // The page in the marked tab can read the nonce and copy it into another document it controls. So a match must
-      // also have the origin the add-on saw (add-ons after 0.1.4; not the full URL, which history.pushState can change
-      // between the two reads), belong to no other tab, and be the only one.
-      const marked = await this.#link.send('mark', { tabId, frameId, nonce });
-      const markedUrl = (marked as { url?: unknown } | null)?.url;
-      const origin = typeof markedUrl === 'string' ? originOf(markedUrl) : undefined;
+      // The page in the marked tab can read the nonce, copy it into another document it controls and remove its own.
+      // So a match must also be the very document the add-on marked: its performance.timeOrigin (add-ons after 0.1.4)
+      // is read through the add-on's and BiDi's script wrappers, which page code cannot change, and it belongs to that
+      // document only. It must also have the origin the add-on saw (not the full URL, which history.pushState can
+      // change between the two reads), belong to no other tab, and be the only one.
+      const marked = (await this.#link.send('mark', { tabId, frameId, nonce })) as { url?: unknown; timeOrigin?: unknown } | null;
+      const origin = typeof marked?.url === 'string' ? originOf(marked.url) : undefined;
+      const timeOrigin = typeof marked?.timeOrigin === 'number' ? marked.timeOrigin : undefined;
       const { contexts } = await this.#bidi.send('browsingContext.getTree', frameId === 0 ? { maxDepth: 0 } : {});
       const candidates = [...contexts];
       for (const { context, url: contextUrl, children } of candidates) {
@@ -81,11 +83,14 @@ export class FirefoxBidiMap {
         const result = await this.#bidi
           .send('script.evaluate', {
             target: { context, sandbox: 'bopbop-map' },
-            expression: `document.documentElement?.getAttribute(${JSON.stringify(BIDI_MARK_ATTRIBUTE)}) === ${JSON.stringify(nonce)}`,
+            expression: `[document.documentElement?.getAttribute(${JSON.stringify(BIDI_MARK_ATTRIBUTE)}) === ${JSON.stringify(nonce)}, performance.timeOrigin]`,
             awaitPromise: false,
           })
           .catch(() => null);
-        if (result?.type !== 'success' || result.result.value !== true) continue;
+        if (result?.type !== 'success' || result.result.type !== 'array') continue;
+        const [hasNonce, start] = result.result.value as { value?: unknown }[];
+        if (hasNonce?.value !== true) continue;
+        if (timeOrigin !== undefined && start?.value !== timeOrigin) continue;
         if (matched) throw new Error(`Found more than one Firefox context for extension tab ${tabId}; refusing to guess`);
         matched = context;
       }

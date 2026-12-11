@@ -21,6 +21,8 @@ type Json = any;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const REF = /^(f\d+)?e\d+$/;
 const DEFAULT_MAX_CHARS = 12000;
+/** A page wait answers when the wait ends: its link deadline is the wait plus this margin for the answer. */
+const WAIT_MARGIN_MS = 5000;
 const KEYS: Record<string, string> = {
   Enter: '\uE007',
   Tab: '\uE004',
@@ -151,11 +153,12 @@ export class FirefoxTab implements OverlayTab {
     return fid;
   }
 
-  /** A page agent call in one frame; retried while a new document is still loading. */
-  async call(fid: number, fn: string, args: Json[] = [], ns = '__bbm'): Promise<Json> {
+  /** A page agent call in one frame; retried while a new document is still loading. timeoutMs: the link deadline
+   * (default 30 s); a page wait longer than that passes its own wait plus WAIT_MARGIN_MS. */
+  async call(fid: number, fn: string, args: Json[] = [], ns = '__bbm', timeoutMs?: number): Promise<Json> {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.send('call', { frameId: fid, ns, fn, args });
+        return await this.send('call', { frameId: fid, ns, fn, args }, timeoutMs);
       } catch (e: any) {
         if (attempt < 20 && /missing|No matching|Frame not found|frame not found|context|navigat|Could not establish|destroyed/i.test(e.message)) {
           await sleep(150);
@@ -318,7 +321,8 @@ export class FirefoxTab implements OverlayTab {
       );
   }
 
-  async click(ref: string, mods?: ModifierFlags) {
+  /** detail: the click count (2 = the second click of a double click). Real BiDi input counts clicks itself. */
+  async click(ref: string, mods?: ModifierFlags, detail = 1) {
     const fid = this.frameForRef(ref);
     if (this.inputBackend === 'bidi') {
       this.lastKeyFrame = fid;
@@ -326,7 +330,8 @@ export class FirefoxTab implements OverlayTab {
       await this.withDialogs(fid, () => this.#withModifiers(mods, () => this.clickXY(p.x, p.y)));
       return p.covered ? `covered by ${p.covered}` : '';
     }
-    return this.withDialogs(fid, () => this.synth(fid, 'click', mods ? [ref, mods] : [ref]));
+    const args: Json[] = detail === 1 ? (mods ? [ref, mods] : [ref]) : [ref, mods ?? {}, detail];
+    return this.withDialogs(fid, () => this.synth(fid, 'click', args));
   }
 
   /** Holds the modifier keys down around fn (real key input: Shift-click selects a range, Ctrl/Cmd-click opens a tab). */
@@ -688,6 +693,23 @@ export class FirefoxController {
     return undefined;
   }
 
+  /** The origin of a context's document from the tree (it answers while a dialog is open), and whether it is a tab. */
+  async #contextOrigin(context: string): Promise<{ origin: string; top: boolean } | null> {
+    const { contexts } = await this.bidi!.send('browsingContext.getTree', {});
+    const find = (nodes: BidiContext[], top: boolean): { origin: string; top: boolean } | null => {
+      for (const node of nodes) {
+        if (node.context === context) {
+          const origin = node.url ? URL.parse(node.url)?.origin : undefined;
+          return origin ? { origin, top } : null;
+        }
+        const found = find(node.children || [], false);
+        if (found) return found;
+      }
+      return null;
+    };
+    return find(contexts, true);
+  }
+
   async #onPrompt({ context, type, message, defaultValue }: BidiEvents['browsingContext.userPromptOpened']) {
     let tabId = this.#promptOwner(context);
     if (tabId === undefined) {
@@ -708,7 +730,14 @@ export class FirefoxController {
     const tab = sid ? this.tabs.get(sid)?.tab : undefined;
     if (!tab || tab.closed) return; // Never answer a prompt from a user's unrelated tab.
     const accept = type === 'alert' || type === 'beforeunload' ? true : tab.dialogPolicy.accept;
-    const userText = type === 'prompt' && accept ? (tab.dialogPolicy.text ?? defaultValue ?? '') : undefined;
+    // The text goes only to a document of the site it was set on, and only when its origin can be read (fail closed).
+    let text: string | undefined;
+    if (type === 'prompt' && accept && tab.dialogPolicy.text !== undefined) {
+      const where = await this.#contextOrigin(context).catch(() => null);
+      if (where && where.origin !== 'null' && where.origin === tab.dialogPolicy.origin) text = tab.dialogPolicy.text;
+      else if (where?.top) tab.dialogPolicy = { accept: tab.dialogPolicy.accept }; // the tab left that site
+    }
+    const userText = type === 'prompt' && accept ? (text ?? defaultValue ?? '') : undefined;
     tab.events.push(
       `dialog ${type} ${JSON.stringify(message)} ${accept ? 'accepted' : 'dismissed'}${userText !== undefined ? ` with ${JSON.stringify(userText)}` : ''}`,
     );
@@ -964,7 +993,8 @@ export class FirefoxController {
       return '';
     }
     if (st.wait_for !== undefined) {
-      const r = await tab.call(0, 'waitFor', [{ text: st.wait_for, timeout: st.timeout ?? 10000 }]);
+      const timeout = st.timeout ?? 10000;
+      const r = await tab.call(0, 'waitFor', [{ text: st.wait_for, timeout }], '__bbm', timeout + WAIT_MARGIN_MS);
       if (!r?.ok) throw new Error(`text ${JSON.stringify(st.wait_for)} did not appear`);
       return `after ${r.ms} ms`;
     }
@@ -976,7 +1006,7 @@ export class FirefoxController {
       this.overlay?.click(tab);
       const mods = modifierFlags(st.modifiers);
       const r = await tab.click(ref, mods);
-      if (st.count === 2) await tab.click(ref, mods);
+      if (st.count === 2) await tab.click(ref, mods, 2);
       return r || '';
     }
     if (st.type !== undefined) {
@@ -1150,6 +1180,8 @@ export class FirefoxController {
   async wait(opts: Json) {
     const tab = await this.tab(opts.tab);
     const timeout = opts.timeout ?? 10000;
+    const t0 = Date.now();
+    const done: string[] = [];
     if (opts.url) {
       const re = new RegExp(
         '^' +
@@ -1158,17 +1190,26 @@ export class FirefoxController {
             .replace(/\*/g, '.*') +
           '$',
       );
-      for (const t0 = Date.now(); Date.now() - t0 < timeout; await sleep(200)) {
+      let matched: string | undefined;
+      for (; !matched && Date.now() - t0 < timeout;) {
         const list: Json[] = await this.link.send('tabs.list');
         const u = list.find((x) => x.tabId === tab.tabId)?.url;
-        if (u && re.test(u)) return `url ${u}`;
+        if (u && re.test(u)) matched = u;
+        else await sleep(200);
       }
-      throw new Error(`url did not match ${opts.url} in ${timeout} ms`);
+      if (!matched) throw new Error(`url did not match ${opts.url} in ${timeout} ms`);
+      done.push(`url ${matched}`);
     }
-    const ref = opts.ref ? await tab.locate(opts.ref) : undefined;
-    const r = await tab.call(ref ? tab.frameForRef(ref) : 0, 'waitFor', [{ text: opts.text, gone: opts.gone, ref, timeout }]);
-    if (!r?.ok) throw new Error(`timed out after ${timeout} ms`);
-    let out = `ok after ${r.ms} ms`;
+    // the page conditions too, in the time that is left after the URL matched
+    if (!opts.url || opts.text !== undefined || opts.gone !== undefined || opts.ref) {
+      const left = Math.max(0, timeout - (Date.now() - t0));
+      const ref = opts.ref ? await tab.locate(opts.ref) : undefined;
+      const wait = { text: opts.text, gone: opts.gone, ref, timeout: left };
+      const r = await tab.call(ref ? tab.frameForRef(ref) : 0, 'waitFor', [wait], '__bbm', left + WAIT_MARGIN_MS);
+      if (!r?.ok) throw new Error(`timed out after ${timeout} ms`);
+      done.push(`ok after ${r.ms} ms`);
+    }
+    let out = done.join('; ');
     if (opts.snapshot) out += '\n' + (await this.#after(tab, 'diff'));
     return out;
   }

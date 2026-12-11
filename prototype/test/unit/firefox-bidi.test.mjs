@@ -120,10 +120,11 @@ for (const local of [false, true]) {
 
 // Also exercise mapping without a listening socket, so its identity and invalidation checks run in sandboxes.
 function mappingFixture(t) {
+  // timeOrigin: each document's own start time, read through the sandbox's wrapper (page code cannot change it)
   const contexts = [
-    { context: 'a', url: 'https://example.test/other' },
-    { context: 'b', url: 'https://example.test/same' },
-    { context: 'c', url: 'https://example.test/same' },
+    { context: 'a', url: 'https://example.test/other', timeOrigin: 1000.5 },
+    { context: 'b', url: 'https://example.test/same', timeOrigin: 2000.25 },
+    { context: 'c', url: 'https://example.test/same', timeOrigin: 3000.125 },
   ];
   const tabContexts = new Map([
     [11, 'a'],
@@ -158,7 +159,12 @@ function mappingFixture(t) {
       assert.equal(params.target.sandbox, 'bopbop-map');
       assert.ok(params.expression.includes(BIDI_MARK_ATTRIBUTE));
       const marker = markers.get(params.target.context);
-      return { type: 'success', result: { type: 'boolean', value: !!marker && params.expression.endsWith(JSON.stringify(marker)) } };
+      const timeOrigin = contexts.find((c) => c.context === params.target.context).timeOrigin;
+      const value = [
+        { type: 'boolean', value: !!marker && params.expression.includes(JSON.stringify(marker)) },
+        { type: 'number', value: timeOrigin },
+      ];
+      return { type: 'success', result: { type: 'array', value } };
     },
   };
   const link = {
@@ -171,8 +177,9 @@ function mappingFixture(t) {
       }
       assert.equal(method, 'mark', `unexpected link command ${method}`);
       markers.set(context, params.nonce);
-      // Newer add-ons return the marked document's URL; 0.1.4 and older return nothing.
-      return link.markUrl ? { url: contexts.find((c) => c.context === context).url } : undefined;
+      // Newer add-ons return the marked document's URL and start time; 0.1.4 and older return nothing.
+      const marked = contexts.find((c) => c.context === context);
+      return link.markUrl ? { url: marked.url, timeOrigin: marked.timeOrigin } : undefined;
     },
   };
   const map = new FirefoxBidiMap(bidi, link);
@@ -223,9 +230,24 @@ test('BiDi map: the add-on URL and the BiDi URL may differ in path (history.push
   assert.equal(await map.get(33), 'c');
 });
 
-test('BiDi map: two contexts with the nonce are refused, not guessed', async (t) => {
-  await assert.rejects(spoofFixture(t, 'b').map.get(33), /more than one Firefox context/); // same URL as 'c'
-  await assert.rejects(spoofFixture(t, 'a', false).map.get(33), /more than one Firefox context/); // older add-on: no URL
+test('BiDi map: with an older add-on (no URL, no start time) two contexts with the nonce are refused, not guessed', async (t) => {
+  await assert.rejects(spoofFixture(t, 'a', false).map.get(33), /more than one Firefox context/);
+  await assert.rejects(spoofFixture(t, 'b', false).map.get(33), /more than one Firefox context/);
+});
+
+test('BiDi map: a nonce copied into another tab of the same site is not matched (the document start time differs)', async (t) => {
+  assert.equal(await spoofFixture(t, 'b').map.get(33), 'c'); // same URL as 'c'
+});
+
+test('BiDi map: a nonce moved from the agent tab into a user tab of the same site never maps that tab', async (t) => {
+  const fixture = spoofFixture(t, 'b');
+  const send = fixture.link.send.bind(fixture.link);
+  fixture.link.send = async (method, params) => {
+    const r = await send(method, params);
+    if (method === 'mark') fixture.markers.delete('c'); // the page in the agent tab removes its own marker
+    return r;
+  };
+  await assert.rejects(fixture.map.get(33), /No Firefox BiDi context found/);
 });
 
 test('BiDi map: a context already mapped to another tab is never matched for this tab', async (t) => {
@@ -326,7 +348,7 @@ test('BiDi map: navigation during a lookup cannot populate the cache', async (t)
   let interrupt = true;
   bidi.send = async (method, params) => {
     const result = await send(method, params);
-    if (interrupt && method === 'script.evaluate' && result.result.value) {
+    if (interrupt && method === 'script.evaluate' && result.result.value[0].value) {
       interrupt = false;
       emit('browsingContext.domContentLoaded', params.target.context);
     }

@@ -269,3 +269,56 @@ test('the Firefox executable is found per platform, and FIREFOX wins', async () 
   );
   assert.throws(() => firefoxExecutable({ env: {}, platform: 'linux', exists: none, onPath: () => null }), /Firefox not found.*FIREFOX/);
 });
+
+// A page call answers when its own wait ends: the link deadline must outlast the wait the agent asked for.
+function timedLink() {
+  const link = fakeLink();
+  const send = link.send.bind(link);
+  link.deadlines = [];
+  link.send = (method, p, timeoutMs) => {
+    if (method === 'call' && p.fn === 'waitFor') {
+      link.deadlines.push(timeoutMs);
+      link.calls.push({ method, ...p });
+      return Promise.resolve({ ok: true, ms: 5 });
+    }
+    if (method === 'tabs.list') return Promise.resolve([{ tabId: 7, url: 'http://127.0.0.1:1/done' }]);
+    return send(method, p);
+  };
+  return link;
+}
+
+test('a wait longer than 30 s gives the page call a deadline past the wait (wait tool and wait_for step)', async () => {
+  const link = timedLink();
+  const c = new FirefoxController(link);
+  await c.newTab();
+  await c.wait({ text: 'Done', timeout: 60000 });
+  assert.ok(link.deadlines.at(-1) > 60000, `deadline ${link.deadlines.at(-1)}`);
+  const r = await c.act([{ wait_for: 'Done', timeout: 45000 }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  assert.ok(link.deadlines.at(-1) > 45000, `deadline ${link.deadlines.at(-1)}`);
+});
+
+test('a wait for a URL and a text checks the text after the URL matches, then gives the snapshot', async () => {
+  const link = timedLink();
+  const c = new FirefoxController(link);
+  await c.newTab();
+  const out = await c.wait({ url: 'http://127.0.0.1:1/*', text: 'Welcome', timeout: 5000, snapshot: true });
+  const waited = link.calls.filter((x) => x.fn === 'waitFor');
+  assert.equal(waited.length, 1, 'the text is checked too');
+  assert.equal(waited[0].args[0].text, 'Welcome');
+  assert.ok(waited[0].args[0].timeout <= 5000, 'with the time that is left');
+  assert.match(out, /url http:\/\/127\.0\.0\.1:1\/done/);
+  assert.ok(
+    link.calls.some((x) => x.fn === 'snapshot'),
+    'the snapshot was asked for',
+  );
+});
+
+test('a synthetic double click sends the second click as a double click', async () => {
+  const { c, link } = await controller();
+  await c.act([{ click: 'e1', count: 2 }], { snapshot: 'none' });
+  const clicks = link.calls.filter((x) => x.fn === 'click' && x.ns === '__bbmSynth').map((x) => x.args);
+  assert.equal(clicks.length, 2);
+  assert.deepEqual(clicks[0], ['e1']);
+  assert.deepEqual(clicks[1], ['e1', {}, 2]);
+});

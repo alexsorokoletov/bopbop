@@ -46,7 +46,16 @@ async function fixture(t) {
       assert.equal(method, 'script.evaluate');
       if (params.target.sandbox === 'bopbop-map') {
         const nonce = markers.get(params.target.context);
-        return { type: 'success', result: { type: 'boolean', value: !!nonce && params.expression.endsWith(JSON.stringify(nonce)) } };
+        return {
+          type: 'success',
+          result: {
+            type: 'array',
+            value: [
+              { type: 'boolean', value: !!nonce && params.expression.includes(JSON.stringify(nonce)) },
+              { type: 'number', value: 0 },
+            ],
+          },
+        };
       }
       assert.equal(params.target.sandbox, undefined, 'eval runs in the page realm');
       assert.equal(params.awaitPromise, true);

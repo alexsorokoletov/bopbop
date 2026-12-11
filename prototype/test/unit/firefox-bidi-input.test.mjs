@@ -15,7 +15,7 @@ async function fixture(t, { synthetic = false, dialogShim = false, draggable = f
     linkListeners = new Set();
   const contexts = [
     { context: 'other', url: 'https://same.test', children: [] },
-    { context: 'top-7', url: 'https://same.test', children: [{ context: 'child-9', children: [] }] },
+    { context: 'top-7', url: 'https://same.test', children: [{ context: 'child-9', url: 'https://same.test/frame', children: [] }] },
     { context: 'top-8', url: 'https://same.test', children: [] },
   ];
   let nextTab = 7,
@@ -39,7 +39,16 @@ async function fixture(t, { synthetic = false, dialogShim = false, draggable = f
         if (params.resultOwnership === 'root') return { type: 'success', result: { type: 'node', sharedId: 'file-node', handle: 'file-handle' } };
         if (params.expression.includes('.draggable')) return { type: 'success', result: { type: 'string', value: String(draggable) } };
         const nonce = markers.get(params.target.context);
-        return { type: 'success', result: { type: 'boolean', value: !!nonce && params.expression.endsWith(JSON.stringify(nonce)) } };
+        return {
+          type: 'success',
+          result: {
+            type: 'array',
+            value: [
+              { type: 'boolean', value: !!nonce && params.expression.includes(JSON.stringify(nonce)) },
+              { type: 'number', value: 0 },
+            ],
+          },
+        };
       }
       if (method === 'input.performActions' && params.actions[0].type === 'wheel') scrollTop += params.actions[0].actions[0].deltaY;
       return {};
@@ -218,6 +227,36 @@ test('BiDi native prompts follow tab policy, survive navigation and route unmapp
   const count = sent.filter((x) => x.method === 'browsingContext.handleUserPrompt').length;
   await emitEvent('browsingContext.userPromptOpened', { context: 'other', type: 'alert', message: 'User tab' });
   assert.equal(sent.filter((x) => x.method === 'browsingContext.handleUserPrompt').length, count);
+});
+
+test('BiDi native dialog text goes only to a document of the site it was set on, and fails closed', async (t) => {
+  const { c, tab, sent, contexts, bidi, emit } = await fixture(t);
+  const answer = () => sent.filter((x) => x.method === 'browsingContext.handleUserPrompt').at(-1).params;
+  const ask = (context) => emit('browsingContext.userPromptOpened', { context, type: 'prompt', message: 'Code?', defaultValue: 'd' });
+  const child = contexts[1].children[0];
+  await c.act([{ dialog: 'accept', text: 'site answer' }], { snapshot: 'none' });
+  await ask('child-9');
+  assert.deepEqual(answer(), { context: 'child-9', accept: true, userText: 'site answer' }, 'a frame of the same site gets it');
+  child.url = 'https://other.test/frame';
+  await ask('child-9');
+  assert.deepEqual(answer(), { context: 'child-9', accept: true, userText: 'd' }, 'a cross-site frame never gets it');
+  child.url = 'about:srcdoc';
+  await ask('child-9');
+  assert.equal(answer().userText, 'd', 'an opaque origin never gets it');
+  child.url = 'https://same.test/frame';
+  const send = bidi.send.bind(bidi);
+  bidi.send = async (method, params) => (method === 'browsingContext.getTree' ? Promise.reject(new Error('gone')) : send(method, params));
+  await ask('child-9');
+  assert.equal(answer().userText, 'd', 'an origin that cannot be read never gets it');
+  bidi.send = send;
+  assert.equal(tab.dialogPolicy.text, 'site answer', 'a frame does not end the policy');
+  contexts[1].url = 'https://other.test/';
+  await ask('top-7');
+  assert.equal(answer().userText, 'd', 'the tab left the site');
+  contexts[1].url = 'https://same.test';
+  await ask('top-7');
+  assert.equal(answer().userText, 'd', 'after the tab left the site the text is gone');
+  assert.equal(tab.dialogPolicy.accept, true, 'the accept policy still applies');
 });
 
 test('BiDi upload resolves the frame ref to a sharedId, sends checked paths and cleans up', async (t) => {
@@ -417,7 +456,7 @@ test('extension skips dialogs-main.js only in launched BiDi sessions, including 
 
 test('BiDi popup prompts inherit opener ownership before mapping, then use the popup policy', async (t) => {
   const { c, tab, sent, emit, emitLink, calls } = await fixture(t);
-  tab.dialogPolicy = { accept: true, text: 'opener answer' };
+  tab.dialogPolicy = { accept: true, text: 'opener answer', origin: 'https://same.test' };
   assert.ok(sent.some((x) => x.method === 'session.subscribe' && x.params.events.includes('browsingContext.contextCreated')));
   const prompt = (context) => emit('browsingContext.userPromptOpened', { context, type: 'prompt', message: 'Popup?' });
   const answers = () => sent.filter((x) => x.method === 'browsingContext.handleUserPrompt').map((x) => x.params);
@@ -663,4 +702,34 @@ test('BiDi type with an empty text empties the field instead of sending no keys'
   const r = await c.act([{ type: 'e1', text: '' }], { snapshot: 'none' });
   assert.equal(r.ok, true, r.text);
   assert.ok(calls.some((x) => x.fn === 'setValue' && x.args[1] === ''));
+});
+
+test('synthetic click with detail 2 emits the second click and a dblclick', () => {
+  const events = [];
+  function MouseEvent(type, init) {
+    this.type = type;
+    this.detail = init.detail ?? 0;
+  }
+  const el = {
+    dispatchEvent: (e) => (events.push(`${e.type}:${e.detail}`), true),
+    closest: () => null,
+    setAttribute() {},
+    removeAttribute() {},
+    parentElement: null,
+    getRootNode: () => ({}),
+    isContentEditable: false,
+  };
+  const context = vm.createContext({
+    __bbm: { point: () => ({ x: 1, y: 2 }), el: () => el },
+    MouseEvent,
+    PointerEvent: MouseEvent,
+    document: { activeElement: null, body: el, styleSheets: [], querySelectorAll: () => [] },
+  });
+  vm.runInContext(readFileSync(new URL('../../firefox-extension/src/synth.js', import.meta.url), 'utf8'), context);
+  context.__bbmSynth.click('e1', {});
+  const first = events.splice(0);
+  assert.ok(first.includes('click:1') && first.includes('mousedown:1') && !first.some((e) => e.startsWith('dblclick')), first.join());
+  context.__bbmSynth.click('e1', {}, 2);
+  assert.ok(events.includes('mousedown:2') && events.includes('mouseup:2') && events.includes('click:2'), events.join());
+  assert.equal(events.at(-1), 'dblclick:2');
 });

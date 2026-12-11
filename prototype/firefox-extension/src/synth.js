@@ -60,14 +60,15 @@
     for (let n = e; n; n = n.parentElement || n.getRootNode?.().host) n.setAttribute(HOVER, '');
   }
 
-  // mods: { shiftKey, ctrlKey, altKey, metaKey } on every mouse event (the page's handlers see them)
-  function click(ref, mods = {}) {
+  // mods: { shiftKey, ctrlKey, altKey, metaKey } on every mouse event (the page's handlers see them).
+  // detail: the click count; the second click of a double click also fires dblclick (a script click never does).
+  function click(ref, mods = {}, detail = 1) {
     const p = globalThis.__bbm.point(ref, {});
     if (p.error) throw new Error(p.error);
     const e = globalThis.__bbm.el(ref);
     const xy = { clientX: p.x, clientY: p.y, ...mods };
     hoverEl(e, xy);
-    const okDown = mouse(e, 'pointerdown', xy) & mouse(e, 'mousedown', xy);
+    const okDown = mouse(e, 'pointerdown', xy) & mouse(e, 'mousedown', xy, { detail });
     const f = focusable(e);
     if (okDown && f && deepActive() !== f) f.focus();
     // a real click puts the caret at the point; a synthetic one does not
@@ -76,9 +77,10 @@
       if (cp && e.contains(cp.offsetNode)) document.getSelection().collapse(cp.offsetNode, cp.offset);
     }
     mouse(e, 'pointerup', xy);
-    mouse(e, 'mouseup', xy);
+    mouse(e, 'mouseup', xy, { detail });
     // click(): runs activation behavior (links, checkboxes, submit buttons, labels)
-    e.dispatchEvent(new MouseEvent('click', { ...base, ...xy, button: 0, detail: 1 }));
+    e.dispatchEvent(new MouseEvent('click', { ...base, ...xy, button: 0, detail }));
+    if (detail === 2) e.dispatchEvent(new MouseEvent('dblclick', { ...base, ...xy, button: 0, detail }));
     return p.covered ? `covered by ${p.covered}` : '';
   }
 

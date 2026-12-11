@@ -278,8 +278,9 @@ const commands = {
       (nonce) => {
         if (!document.documentElement) throw new Error('document not ready');
         document.documentElement.setAttribute('data-bopbop-bidi', nonce);
-        // The server matches only a context of this origin: the page can copy the nonce elsewhere.
-        return { url: location.href };
+        // The page can copy the nonce into another document. The server also matches this document's origin and its
+        // start time: the isolated world reads performance.timeOrigin through its wrapper, so page code cannot change it.
+        return { url: location.href, timeOrigin: performance.timeOrigin };
       },
       [String(nonce)],
     ),

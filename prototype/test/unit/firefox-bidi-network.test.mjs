@@ -39,7 +39,16 @@ async function fixture(t, { collectorError, dataError, dataGate, bytes = { type:
       if (method === 'browsingContext.getTree') return { contexts };
       if (method === 'script.evaluate') {
         const nonce = markers.get(params.target.context);
-        return { type: 'success', result: { type: 'boolean', value: !!nonce && params.expression.endsWith(JSON.stringify(nonce)) } };
+        return {
+          type: 'success',
+          result: {
+            type: 'array',
+            value: [
+              { type: 'boolean', value: !!nonce && params.expression.includes(JSON.stringify(nonce)) },
+              { type: 'number', value: 0 },
+            ],
+          },
+        };
       }
       if (method === 'network.addDataCollector') {
         if (collectorError) throw new Error(collectorError);

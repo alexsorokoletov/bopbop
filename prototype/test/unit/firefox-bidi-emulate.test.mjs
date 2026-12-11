@@ -26,7 +26,16 @@ async function fixture(t, { unknown = [], origin = 'https://turboai.dev', dialog
       if (method === 'script.evaluate') {
         if (params.expression === 'location.origin') return { type: 'success', result: { type: 'string', value: origin } };
         const nonce = markers.get(params.target.context);
-        return { type: 'success', result: { type: 'boolean', value: !!nonce && params.expression.endsWith(JSON.stringify(nonce)) } };
+        return {
+          type: 'success',
+          result: {
+            type: 'array',
+            value: [
+              { type: 'boolean', value: !!nonce && params.expression.includes(JSON.stringify(nonce)) },
+              { type: 'number', value: 0 },
+            ],
+          },
+        };
       }
       if (method.startsWith('network.')) return { collector: 'c' };
       sent.push({ method, params });
