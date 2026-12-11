@@ -80,7 +80,7 @@ Then load the Chrome extension ([2-minute guide](prototype/INSTALL.md)) and ask:
 
 > *Use bopbop. Open example.com and tell me the heading.*
 
-**Firefox (preview):** set `BBM_BROWSER=firefox` and install the bopbop add-on. Add `BBM_FIREFOX_LAUNCH=1` for a separate Firefox with trusted input and `eval`, `console`, `network`, `emulate`, or `BBM_FIREFOX_BIDI=<port>` to attach to your own Firefox. See [Firefox mode](docs/firefox-mode.md).
+**Firefox (preview):** install the [bopbop add-on](https://addons.mozilla.org/firefox/addon/bopbop/) and start the server with `--browser firefox`. Add `--launch` for a separate Firefox with trusted input and `eval`, `console`, `network`, `emulate`, or `--connect <port>` for your own Firefox. Chrome and Firefox take the same flags and variables. See [Firefox mode](docs/firefox-mode.md).
 
 ## Demos
 

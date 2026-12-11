@@ -129,7 +129,7 @@ export async function startFirefox({
   keep = false,
   firefox = firefoxExecutable(),
   dist = firefoxAddonDir() ?? ADDON_DIRS[0],
-  xpi = process.env.BBM_FF_XPI,
+  xpi = process.env.BBM_FIREFOX_XPI || process.env.BBM_FF_XPI, // BBM_FF_XPI: the first name
   prefs = [],
   log = (message) => void process.stderr.write(message + '\n'),
   signal,
@@ -139,7 +139,7 @@ export async function startFirefox({
   token,
 }: FirefoxLaunchOptions & { token?: string } = {}) {
   signal?.throwIfAborted();
-  if (!xpi && !existsSync(dist)) throw new Error('Firefox add-on not found; set BBM_FF_XPI to the path of a Firefox add-on XPI.');
+  if (!xpi && !existsSync(dist)) throw new Error('Firefox add-on not found; set BBM_FIREFOX_XPI to the path of a Firefox add-on XPI.');
   const profile = mkdtempSync(join(dir, 'bopbop-firefox-'));
   if (token) {
     // Pairing without system access: BiDi may not open moz-extension pages, so the token goes into the add-on's

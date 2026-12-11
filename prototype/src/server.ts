@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // bopbop: token-lean browser control over MCP (stdio).
-// Modes (BBM_MODE): extension (default, relay, BBM_RELAY_PORT), connect (BBM_CDP_URL).
-// launch (a fresh, headless Chromium: BBM_HEADLESS, BBM_CHROME, BBM_CHROME_ARGS) is internal, for tests and the
-// benchmark only, and is not in the user docs.
+// Browser and mode: see browser-mode.ts (BBM_BROWSER, BBM_MODE, or the --browser/--mode flags).
+// Chrome launch mode (a fresh, headless Chromium: BBM_HEADLESS, BBM_CHROME, BBM_CHROME_ARGS) is internal, for tests
+// and the benchmark only, and is not in the user docs.
 
 import { realpathSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -24,7 +24,7 @@ import type { CDPBrowser } from './cdp/browser.ts';
 import { Overlay, agentName, overlayMode } from './overlay.ts';
 import { FirefoxSource } from './firefox/source.ts';
 import { setupFirefoxNativePairing } from './firefox/native-host.ts';
-import { parseBidiPort } from './firefox/attach.ts';
+import { resolveBrowser, parseCli, USAGE, type BrowserChoice } from './browser-mode.ts';
 import { firefoxPolicyError } from './firefox/controller.ts';
 
 const INSTRUCTIONS = `Browser control. Workflow: navigate (returns a snapshot) -> act with refs from the snapshot (batch several steps in one act call) -> read the diff it returns. You rarely need snapshot or wait after act: act already waits and shows the change. Refs look like e12 (main frame) or f2e7 (inside iframe f2) and stay valid while the element exists. Any ref field also accepts "text=Some label" (smallest visible element containing that text), "role=tab[name=Releases]" (role + accessible name) or "css=selector", e.g. to hover a menu without a ref; "a, b" lists alternatives tried in order.
@@ -79,8 +79,8 @@ let relay: RelayServer | undefined;
 /** Opens the browser link; called again after a link dropped. Extension mode keeps one relay port for the
  *  life of the process: the extension pairs again on it after a reload or a Chrome restart. */
 export async function createBrowser(): Promise<CDPBrowser> {
-  const mode = process.env.BBM_MODE || 'extension';
-  if (mode === 'connect') return connectCDP(process.env.BBM_CDP_URL || 'http://127.0.0.1:9222');
+  const { mode, cdpUrl, headless } = resolveBrowser();
+  if (mode === 'connect') return connectCDP(cdpUrl!);
   if (mode === 'extension') {
     // A fixed BBM_RELAY_PORT pins one port; by default each parallel session takes the first free one of the SLOTS.
     const token = process.env.BBM_RELAY_TOKEN;
@@ -89,7 +89,7 @@ export async function createBrowser(): Promise<CDPBrowser> {
       : await listenRelayAuto({ basePort: DEFAULT_PORT, slots: SLOTS, token });
     return relay.browser({ timeoutMs: relay.pairings() ? 30000 : 120000 });
   }
-  return launchChromium({ headless: process.env.BBM_HEADLESS !== '0' });
+  return launchChromium({ headless });
 }
 
 const isLinkClosed = (e: unknown) => /CDP connection closed/.test((e as Error | undefined)?.message || '');
@@ -173,13 +173,15 @@ export function buildServer(
   getController: () => Controller | Promise<Controller>,
   { overlay, firefox = false, bidi = false }: { overlay?: Overlay; firefox?: boolean; bidi?: boolean } = {},
 ) {
-  // Extension-only Firefox has no emulate tool (it also hides the overlay).
-  const instructions =
-    firefox && !bidi
-      ? INSTRUCTIONS.split('\n')
-          .filter((l) => !/\bemulate\b/.test(l))
-          .join('\n')
-      : INSTRUCTIONS;
+  // The first line names the browser. Extension-only Firefox has no emulate tool (it also hides the overlay).
+  const browser = !firefox
+    ? 'Browser: Chrome.'
+    : bidi
+      ? 'Browser: Firefox (preview).'
+      : 'Browser: Firefox (preview). Input is synthetic (isTrusted=false): some sites ignore it; say so if a click has no effect.';
+  const lines = INSTRUCTIONS.split('\n').filter((l) => !(firefox && !bidi && /\bemulate\b/.test(l)));
+  const joined = [browser, ...lines].join('\n');
+  const instructions = firefox ? joined.replace("the user's own Chrome", "the user's own Firefox") : joined;
   const server = new McpServer({ name: 'bopbop', version: packageVersion() }, { instructions });
   const register = server.registerTool.bind(server);
   const omit = new Set(firefox ? FIREFOX_BIDI_OMITTED_TOOLS : []);
@@ -579,9 +581,9 @@ export function buildServer(
 }
 
 // BBM_BROWSER=firefox: extension-managed tabs, with optional BiDi input and diagnostics.
-async function mainFirefox() {
+async function mainFirefox(choice: BrowserChoice) {
   const log = (m: string) => void process.stderr.write(m + '\n');
-  const launched = process.env.BBM_FIREFOX_LAUNCH === '1';
+  const launched = choice.mode === 'launch';
   const policy = firefoxPolicyError();
   if (policy) throw new Error(policy); // never run without the allow/deny rules the user asked for
   try {
@@ -613,10 +615,8 @@ async function mainFirefox() {
   process.stdin.on('close', shutdown);
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
-  // Attach mode: the user's own Firefox, started with --remote-debugging-port <port>.
-  const attachEnv = process.env.BBM_FIREFOX_BIDI;
-  if (launched && attachEnv) log('[bopbop] BBM_FIREFOX_BIDI is ignored: BBM_FIREFOX_LAUNCH=1 starts its own Firefox');
-  const attachPort = !launched && attachEnv ? parseBidiPort(attachEnv) : undefined;
+  // Connect mode: the user's own Firefox, started with --remote-debugging-port <port>.
+  const attachPort = choice.bidiPort;
   let attached = false;
   try {
     await source.relay(); // listen before launch: pairing uses this relay's actual token
@@ -634,8 +634,10 @@ async function mainFirefox() {
 }
 
 async function main() {
-  if ((process.env.BBM_BROWSER || '').toLowerCase() === 'firefox') return mainFirefox();
-  const ext = (process.env.BBM_MODE || 'extension') === 'extension';
+  const choice = resolveBrowser(); // a wrong or conflicting setting stops here, before anything listens
+  for (const w of choice.warnings) process.stderr.write(`[bopbop] ${w}\n`);
+  if (choice.browser === 'firefox') return mainFirefox(choice);
+  const ext = choice.mode === 'extension';
   if (ext) {
     try {
       setupNativePairing((m) => process.stderr.write(m + '\n'));
@@ -677,12 +679,30 @@ async function main() {
   await server.connect(new StdioServerTransport());
 }
 
+/** Command line: the flags set the same environment variables as the MCP config (browser-mode.ts). */
+function cli() {
+  let command;
+  try {
+    const parsed = parseCli(process.argv.slice(2));
+    command = parsed.command;
+    Object.assign(process.env, parsed.env);
+    if (command !== 'help') resolveBrowser(); // check the settings before the doctor or the server starts
+  } catch (e) {
+    process.stderr.write(`[bopbop] ${(e as Error).message}\n`);
+    process.exit(2);
+  }
+  if (command === 'help') {
+    process.stdout.write(USAGE + '\n');
+    process.exit(0);
+  }
+  if (command === 'doctor') void import('./doctor.ts').then(async ({ runDoctor }) => process.exit(await runDoctor()));
+  else
+    main().catch((e) => {
+      console.error('[bopbop]', e);
+      process.exit(1);
+    });
+}
+
 // npx and npm bins run us through a symlink: compare real paths.
 const entry = process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href;
-if ((import.meta.url === entry || process.argv[1]?.endsWith('server.ts')) && process.argv[2] === 'doctor')
-  void import('./doctor.ts').then(async ({ runDoctor }) => process.exit(await runDoctor()));
-else if (import.meta.url === entry || process.argv[1]?.endsWith('server.ts'))
-  main().catch((e) => {
-    console.error('[bopbop]', e);
-    process.exit(1);
-  });
+if (import.meta.url === entry || process.argv[1]?.endsWith('server.ts')) cli();

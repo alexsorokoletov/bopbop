@@ -1,10 +1,13 @@
 // `bopbop doctor`: is the relay extension installed once and on, and does it pair with a server on this computer?
+// With --browser firefox (or BBM_BROWSER=firefox) it checks the Firefox add-on instead (firefox/doctor.ts).
 // Reads the browsers' profile files (read only) and opens a temporary relay for the extension to pair with.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { browserDataDirs, WEB_STORE_ID } from './native-host.ts';
 import { listenRelayAuto, DEFAULT_PORT, SLOTS, TOKEN_FILE } from './relay.ts';
 import { packageVersion } from './version.ts';
+import { resolveBrowser, type BrowserName } from './browser-mode.ts';
+import { findFirefoxAddons, firefoxAddonReport, firefoxPairingCheck } from './firefox/doctor.ts';
 
 const STORE_URL = `https://chromewebstore.google.com/detail/${WEB_STORE_ID}`;
 const RELAY_NAME = /^(bopbop|better-browser-mcp) relay$/i;
@@ -139,16 +142,41 @@ export function pairingRange(env: Record<string, string | undefined> = process.e
   return pinned > 0 ? { basePort: pinned, slots: 1 } : { basePort: DEFAULT_PORT, slots: SLOTS };
 }
 
-/** Prints the report; returns the exit code (1 when a check failed). */
-export async function runDoctor(write: (s: string) => void = (s) => process.stdout.write(s + '\n')): Promise<number> {
-  write(`bopbop doctor ${packageVersion()}\n`);
-  write('Extension');
-  const ext = extensionReport(findExtensions());
+type Report = { lines: string[]; ok: boolean };
+interface DoctorChecks {
+  chrome: () => Report;
+  chromePair: () => Promise<Report>;
+  firefox: () => Report;
+  firefoxPair: () => Promise<Report>;
+  firefoxFound: () => boolean;
+}
+
+const LIVE_CHECKS: DoctorChecks = {
+  chrome: () => extensionReport(findExtensions()),
+  chromePair: () => pairingCheck({ token: process.env.BBM_RELAY_TOKEN, ...pairingRange() }),
+  firefox: () => firefoxAddonReport(findFirefoxAddons()),
+  firefoxPair: () => firefoxPairingCheck({ token: process.env.BBM_RELAY_TOKEN, ...firefoxPairingRange() }),
+  firefoxFound: () => findFirefoxAddons().length > 0,
+};
+
+/** BBM_RELAY_PORT pins one Firefox relay port too, else the default Firefox slots. */
+const firefoxPairingRange = () => (Number(process.env.BBM_RELAY_PORT) > 0 ? pairingRange() : {});
+
+/** Prints the report for the browser in use (BBM_BROWSER or --browser); returns the exit code (1 when a check failed). */
+export async function runDoctor(
+  write: (s: string) => void = (s) => process.stdout.write(s + '\n'),
+  { browser = resolveBrowser().browser, checks = LIVE_CHECKS }: { browser?: BrowserName; checks?: DoctorChecks } = {},
+): Promise<number> {
+  const firefox = browser === 'firefox';
+  write(`bopbop doctor ${packageVersion()}${firefox ? ' (Firefox)' : ''}\n`);
+  write(firefox ? 'Firefox add-on' : 'Extension');
+  const ext = firefox ? checks.firefox() : checks.chrome();
   for (const l of ext.lines) write(`  ${l}`);
-  write('\nPairing (waiting up to 15 s for the extension)');
-  const pair = await pairingCheck({ token: process.env.BBM_RELAY_TOKEN, ...pairingRange() });
+  write(`\nPairing (waiting up to 15 s for the ${firefox ? 'add-on' : 'extension'})`);
+  const pair = await (firefox ? checks.firefoxPair() : checks.chromePair());
   for (const l of pair.lines) write(`  ${l}`);
+  if (!firefox && checks.firefoxFound()) write('\n· the bopbop Firefox add-on is installed too: check it with npx bopbop doctor --browser firefox');
   const ok = ext.ok && pair.ok;
-  write(ok ? '\nAll good.' : '\nFix the ✖ lines above, then run npx bopbop doctor again.');
+  write(ok ? '\nAll good.' : `\nFix the ✖ lines above, then run npx bopbop doctor${firefox ? ' --browser firefox' : ''} again.`);
   return ok ? 0 : 1;
 }

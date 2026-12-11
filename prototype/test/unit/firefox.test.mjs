@@ -105,6 +105,32 @@ test('Firefox mode lists only the tools that work, so agents do not try the othe
   assert.doesNotMatch(ff.instructions, /\bemulate\b/);
 });
 
+test('the server instructions name the browser, so the agent does not take Firefox for Chrome', async () => {
+  const { buildServer } = await import('../../src/server.ts');
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const instructions = async (opts) => {
+    const server = buildServer(() => ({}), opts);
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    const client = new Client({ name: 'test', version: '0' });
+    await client.connect(b);
+    const text = client.getInstructions() || '';
+    await client.close();
+    return text;
+  };
+  const chrome = await instructions({});
+  assert.match(chrome, /^Browser: Chrome\./);
+  assert.match(chrome, /the user's own Chrome/);
+  const ff = await instructions({ firefox: true });
+  assert.match(ff, /^Browser: Firefox \(preview\)\. Input is synthetic/);
+  assert.doesNotMatch(ff, /Chrome/);
+  assert.match(ff, /the user's own Firefox/);
+  const bidi = await instructions({ firefox: true, bidi: true });
+  assert.match(bidi, /^Browser: Firefox \(preview\)\./);
+  assert.doesNotMatch(bidi, /synthetic|Chrome/);
+});
+
 test('Firefox BiDi mode lists 12 tools: the 8 core tools plus console, emulate, eval, network', async () => {
   const { buildServer } = await import('../../src/server.ts');
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');

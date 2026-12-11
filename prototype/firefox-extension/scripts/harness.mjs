@@ -76,12 +76,12 @@ async function pairingResult(server) {
 /** Server-launched BiDi smoke: never starts a second browser or opens a second BiDi session. */
 export async function launchServer({ log = console.log, serverEnv = {}, build = true, clientName } = {}) {
   if (build) await buildExtension();
-  const server = await connectServer({ log, clientName, serverEnv: { ...serverEnv, BBM_FIREFOX_LAUNCH: '1', BBM_HEADLESS: '1' } });
+  const server = await connectServer({ log, clientName, serverEnv: { ...serverEnv, BBM_MODE: 'launch', BBM_HEADLESS: '1' } });
   const installed = server.stderr.map((line) => /Firefox add-on installed: (\S+)/.exec(line)?.[1]).find(Boolean);
   return { ...server, installed, ...(await pairingResult(server)) };
 }
 
-/** Attach mode (BBM_FIREFOX_BIDI): a "user's" Firefox started with the BiDi port, then the server attaches to it.
+/** Connect mode (BBM_MODE=connect + BBM_FIREFOX_BIDI): a "user's" Firefox started with the BiDi port, then the server attaches to it.
  * Its profile lacks the two prefs the launched profile sets (dom.file.createInChild, dom.successive_dialog_time_limit=0),
  * as a user's profile does. close() stops the server first, then that Firefox. */
 export async function attachServer({ log = console.log, serverEnv = {}, build = true } = {}) {
@@ -99,7 +99,8 @@ export async function attachServer({ log = console.log, serverEnv = {}, build = 
     ],
   });
   await browser.bidi.end(); // the setup session ends; the port stays open, as with a user's --remote-debugging-port
-  const start = (env = {}) => connectServer({ log, serverEnv: { ...serverEnv, BBM_RELAY_TOKEN: token, BBM_FIREFOX_BIDI: String(browser.port), ...env } });
+  const start = (env = {}) =>
+    connectServer({ log, serverEnv: { ...serverEnv, BBM_RELAY_TOKEN: token, BBM_MODE: 'connect', BBM_FIREFOX_BIDI: String(browser.port), ...env } });
   let server;
   try {
     server = await start();

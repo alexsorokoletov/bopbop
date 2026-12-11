@@ -9,8 +9,8 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { relayToken } from '../relay.ts';
 import { checkRelayCommand } from './deadline.ts';
 
-const FIREFOX_PORT = 9433;
-const FIREFOX_SLOTS = 30;
+export const FIREFOX_PORT = 9433;
+export const FIREFOX_SLOTS = 30;
 // Firefox gives each installed add-on a random UUID origin.
 const ORIGIN = /^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 

@@ -406,7 +406,7 @@ test('Firefox launch: parses the announced random BiDi port', () => {
   assert.throws(() => firefoxBidiPort('WebDriver BiDi listening on ws://127.0.0.1:0'), /Invalid Firefox BiDi port/);
 });
 
-test('Firefox launch: missing add-on fails with BBM_FF_XPI guidance before starting Firefox', async (t) => {
+test('Firefox launch: missing add-on fails with BBM_FIREFOX_XPI guidance before starting Firefox', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'bbm-launch-missing-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const spawnMock = t.mock.fn(() => {
@@ -414,7 +414,7 @@ test('Firefox launch: missing add-on fails with BBM_FF_XPI guidance before start
   });
   const logs = [];
   await assert.rejects(startFirefox({ dir, dist: join(dir, 'missing-dist'), xpi: '', spawn: spawnMock, log: (line) => logs.push(line) }), (error) => {
-    assert.match(error.message, /add-on.*BBM_FF_XPI/);
+    assert.match(error.message, /add-on.*BBM_FIREFOX_XPI/);
     assert.equal(error.message.split('\n').length, 1);
     return true;
   });

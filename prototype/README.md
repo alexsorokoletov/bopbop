@@ -28,6 +28,19 @@ Give your AI agent (Claude Code, Codex, Cursor, any MCP client) your real Chrome
 
 Needs Node.js 24+ and Chrome (or Edge, Brave, Chromium) 125+.
 
+### Firefox (preview)
+
+1. Install the add-on: [bopbop on addons.mozilla.org](https://addons.mozilla.org/firefox/addon/bopbop/) (Firefox 140+).
+2. Add the server with `--browser firefox`. A different name keeps the Chrome server too:
+
+   ```bash
+   claude mcp add -s user bopbop-firefox -- npx -y bopbop@latest --browser firefox
+   ```
+
+   JSON config: `"args": ["-y", "bopbop@latest", "--browser", "firefox"]`.
+
+Firefox gives add-ons no trusted input, so some sites ignore the agent's clicks. Add `--launch` for a separate Firefox with trusted input and 4 more tools, or `--connect <port>` for your own Firefox started with `--remote-debugging-port`. [Firefox mode](https://github.com/alexsorokoletov/bopbop/blob/main/docs/firefox-mode.md) explains the modes.
+
 ## Tools
 
 | Tool | Use |
@@ -51,7 +64,7 @@ Needs Node.js 24+ and Chrome (or Edge, Brave, Chromium) 125+.
 
 ## Settings
 
-Set them when you add the server, for example `claude mcp add -s user bopbop -e BBM_GUARD=shop-social -- npx -y bopbop@latest`, or under `"env"` in a JSON config.
+Set them when you add the server, for example `claude mcp add -s user bopbop -e BBM_GUARD=shop-social -- npx -y bopbop@latest`, or under `"env"` in a JSON config. The browser and the mode also have flags: `npx bopbop --help`.
 
 | Setting | Effect |
 |---|---|
@@ -66,11 +79,12 @@ Set them when you add the server, for example `claude mcp add -s user bopbop -e 
 | `BBM_OVERLAY=off` | No "agent working" overlay (the green bopbop pointer, status pill, edge glow and "Claude + bopbop is working" label). `cursor` = pointer and pill only. Default on. The agent can turn it off for a session with `emulate overlay=false` (for clean screen recordings); `reset=true` turns it on again. |
 | `BBM_IDLE_DETACH_MS=10000` | Extension mode: after this many ms with no command, release the debugger, so Chrome's "started debugging this browser" bar goes away. The next command attaches again; refs stay valid. `0` = keep it attached (old behavior). |
 | `BBM_TRACE=1` | Timing traces on stderr. |
-| `BBM_MODE=connect` + `BBM_CDP_URL=http://127.0.0.1:9222` | Use a browser that you started with remote debugging, not the extension. |
+| `BBM_BROWSER=firefox` (`--browser firefox`) | Use Firefox. Default `chrome`. |
+| `BBM_MODE=connect` (`--connect <address>`) | Use a browser that you started with remote debugging, not the extension. Chrome: `BBM_CDP_URL=http://127.0.0.1:9222`. Firefox: `BBM_FIREFOX_BIDI=<port>`. |
 
 ## If it does not work
 
-Run `npx bopbop doctor` first: it checks that the extension is installed once and on, and that it pairs.
+Run `npx bopbop doctor` first (Firefox: `npx bopbop doctor --browser firefox`): it checks that the extension is installed once and on, and that it pairs.
 
 | Symptom | Fix |
 |---|---|
