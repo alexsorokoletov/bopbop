@@ -392,3 +392,27 @@ test('after a navigation a press without ref goes to the main frame, not the old
   assert.equal(presses.length, 1);
   assert.equal(presses[0].frameId, 0);
 });
+
+test('a URL wait with a query string matches the literal "?"', async () => {
+  const link = fakeLink();
+  const send = link.send.bind(link);
+  link.send = (method, p, ms) => (method === 'tabs.list' ? Promise.resolve([{ tabId: 7, url: 'http://127.0.0.1:1/search?q=hello' }]) : send(method, p, ms));
+  const c = new FirefoxController(link);
+  await c.newTab();
+  const out = await c.wait({ url: 'http://127.0.0.1:1/search?q=*', timeout: 500 });
+  assert.match(out, /url http:\/\/127\.0\.0\.1:1\/search\?q=hello/);
+});
+
+test('a top-level navigation the page starts (form submit, iframe link) resets the keyboard frame', async () => {
+  const listeners = [];
+  const link = fakeLink();
+  link.on = (fn) => (listeners.push(fn), () => {});
+  const c = new FirefoxController(link);
+  await c.newTab();
+  const tab = await c.tab();
+  tab.lastKeyFrame = 9;
+  for (const fn of listeners) fn({ event: 'navigated', tabId: 7 });
+  assert.equal(tab.lastKeyFrame, null);
+  await c.act([{ press: 'Enter' }], { snapshot: 'none' });
+  assert.equal(link.calls.filter((x) => x.fn === 'press').at(-1).frameId, 0, 'the key goes to the new document');
+});

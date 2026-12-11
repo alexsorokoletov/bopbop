@@ -614,6 +614,8 @@ export class FirefoxController {
     this.#label = opts.label || '';
     this.#color = opts.color;
     link.on((m) => {
+      // a top-level document the page loaded itself (form submit, a link in an iframe): the old frames are gone
+      if (m.event === 'navigated') return this.tabs.get(this.#byTabId.get(m.tabId) ?? '')?.tab.reset();
       if (m.event === 'tabCreated' && m.tab?.openerTabId != null && this.#byTabId.has(m.tab.openerTabId)) {
         this.#popups.push(this.#register(m.tab.tabId));
       } else if (m.event === 'tabRemoved') {
@@ -1206,7 +1208,7 @@ export class FirefoxController {
       const re = new RegExp(
         '^' +
           String(opts.url)
-            .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+            .replace(/[.+?^${}()|[\]\\]/g, '\\$&') // "?" too: it starts a query string
             .replace(/\*/g, '.*') +
           '$',
       );

@@ -235,6 +235,8 @@ async function call(tabId, frameId, ns, fn, args) {
 // for the quiet wait, in the page world; and the popup relay in the isolated world. The user's other tabs never get them.
 browser.webNavigation.onCommitted.addListener((d) => {
   if (!owner.has(d.tabId)) return;
+  // the server resets its frame state for the tab: a navigation the page started has no navigate command
+  if (d.frameId === 0) owner.get(d.tabId).send({ event: 'navigated', tabId: d.tabId });
   const target = { tabId: d.tabId, frameIds: [d.frameId] };
   // Launched BiDi answers native prompts itself; attached BiDi (the user's profile) keeps the shim.
   // BiDi clicks are trusted and open real popups (tabs.onCreated reports them): the page keeps its own window.open.

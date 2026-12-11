@@ -69,13 +69,7 @@
     const xy = { clientX: p.x, clientY: p.y, ...mods };
     hoverEl(e, xy);
     const okDown = mouse(e, 'pointerdown', xy) & mouse(e, 'mousedown', xy, { detail });
-    const f = focusable(e);
-    if (okDown && f && deepActive() !== f) f.focus();
-    // a real click puts the caret at the point; a synthetic one does not
-    if (okDown && e.isContentEditable) {
-      const cp = document.caretPositionFromPoint?.(p.x, p.y);
-      if (cp && e.contains(cp.offsetNode)) document.getSelection().collapse(cp.offsetNode, cp.offset);
-    }
+    if (okDown) focusAt(e, p.x, p.y);
     mouse(e, 'pointerup', xy);
     mouse(e, 'mouseup', xy, { detail });
     // click(): runs activation behavior (links, checkboxes, submit buttons, labels)
@@ -84,13 +78,23 @@
     return p.covered ? `covered by ${p.covered}` : '';
   }
 
+  // A real mouse down focuses the element and puts the caret at the point; a synthetic one does neither.
+  function focusAt(e, x, y) {
+    const f = focusable(e);
+    if (f && deepActive() !== f) f.focus();
+    if (e.isContentEditable) {
+      const cp = document.caretPositionFromPoint?.(x, y);
+      if (cp && e.contains(cp.offsetNode)) document.getSelection().collapse(cp.offsetNode, cp.offset);
+    }
+  }
+
   function clickXY(x, y) {
     const e = document.elementFromPoint(x, y);
     if (!e) throw new Error('nothing at point');
     const xy = { clientX: x, clientY: y };
     hoverEl(e, xy);
-    mouse(e, 'pointerdown', xy);
-    mouse(e, 'mousedown', xy);
+    const okDown = mouse(e, 'pointerdown', xy) & mouse(e, 'mousedown', xy);
+    if (okDown) focusAt(e, x, y); // a cancelled mouse down keeps the focus where it was
     mouse(e, 'pointerup', xy);
     mouse(e, 'mouseup', xy);
     e.dispatchEvent(new MouseEvent('click', { ...base, ...xy, button: 0, detail: 1 }));

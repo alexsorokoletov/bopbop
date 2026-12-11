@@ -984,3 +984,49 @@ test('a modifier click that navigates releases the keys on the context it presse
   assert.ok(release, sent.map((x) => x.method).join());
   assert.equal(release.params.context, 'top-7');
 });
+
+test('synthetic click_xy focuses the field under the point, unless the page cancels mousedown', () => {
+  function MouseEvent(type) {
+    this.type = type;
+  }
+  const make = (cancel) => {
+    let focused = null;
+    const el = {
+      dispatchEvent: (e) => !(cancel && e.type === 'mousedown'),
+      closest: () => el,
+      focus: () => (focused = el),
+      setAttribute() {},
+      removeAttribute() {},
+      parentElement: null,
+      getRootNode: () => ({}),
+      isContentEditable: false,
+      localName: 'input',
+    };
+    const context = vm.createContext({
+      __bbm: {},
+      MouseEvent,
+      PointerEvent: MouseEvent,
+      document: { activeElement: null, body: {}, styleSheets: [], querySelectorAll: () => [], elementFromPoint: () => el },
+    });
+    vm.runInContext(readFileSync(new URL('../../firefox-extension/src/synth.js', import.meta.url), 'utf8'), context);
+    context.__bbmSynth.clickXY(5, 5);
+    return focused === el;
+  };
+  assert.equal(make(false), true, 'focused');
+  assert.equal(make(true), false, 'a cancelled mousedown keeps the focus where it was');
+});
+
+test('extension: a top-level commit in an agent tab tells the server (frames reset), a child frame commit does not', async () => {
+  const h = addonHarness();
+  const s = h.sessions[0];
+  const out = [];
+  s.ws = { readyState: 1, send: (m) => out.push(JSON.parse(m)), close() {} };
+  s.ready = true;
+  s.adopt(7);
+  for (const fn of h.listeners.committed) fn({ tabId: 7, frameId: 9, url: 'http://127.0.0.1:1/frame' });
+  for (const fn of h.listeners.committed) fn({ tabId: 7, frameId: 0, url: 'http://127.0.0.1:1/next' });
+  assert.deepEqual(
+    out.filter((m) => m.event === 'navigated').map((m) => m.tabId),
+    [7],
+  );
+});
