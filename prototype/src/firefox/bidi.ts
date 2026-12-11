@@ -65,6 +65,7 @@ export interface BidiCommands {
   };
   'browsingContext.close': { params: { context: string }; result: Record<string, never> };
   'input.performActions': { params: { context: string; actions: BidiInputSource[] }; result: Record<string, never> };
+  'input.releaseActions': { params: { context: string }; result: Record<string, never> };
   'input.setFiles': { params: { context: string; element: { sharedId: string }; files: string[] }; result: Record<string, never> };
   'script.disown': { params: { target: { context: string; sandbox: string }; handles: string[] }; result: Record<string, never> };
   'browsingContext.handleUserPrompt': { params: { context: string; accept: boolean; userText?: string }; result: Record<string, never> };

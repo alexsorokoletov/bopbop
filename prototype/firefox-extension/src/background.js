@@ -234,13 +234,21 @@ browser.webNavigation.onCommitted.addListener((d) => {
 
 // tab: a tab id, or a promise of one: the wait then starts before the tab exists, so a fast (cached) page cannot
 // finish unseen. ignoreBlank: a new tab's first about:blank does not count as the page.
+// A same-document navigation (another #fragment, back/forward between history entries of one page) has no load: its
+// fragment or history event ends the wait, unless a new document started loading first (its router can change the
+// URL before the load is complete).
 function waitLoad(tab, timeout = 15000, { ignoreBlank = false } = {}) {
   return new Promise((res) => {
     let tabId = null;
     const seen = new Set();
+    const loading = new Set();
+    const nav = browser.webNavigation;
+    const ends = [nav.onCompleted, nav.onErrorOccurred];
+    const sameDoc = [nav.onReferenceFragmentUpdated, nav.onHistoryStateUpdated].filter(Boolean);
     const done = () => {
-      browser.webNavigation.onCompleted.removeListener(on);
-      browser.webNavigation.onErrorOccurred.removeListener(on);
+      for (const e of ends) e.removeListener(on);
+      for (const e of sameDoc) e.removeListener(onSameDoc);
+      nav.onBeforeNavigate?.removeListener(onStart);
       clearTimeout(t);
       res();
     };
@@ -249,9 +257,17 @@ function waitLoad(tab, timeout = 15000, { ignoreBlank = false } = {}) {
       if (tabId === null) seen.add(d.tabId);
       else if (d.tabId === tabId) done();
     };
+    const onStart = (d) => {
+      if (d.frameId === 0) loading.add(d.tabId);
+    };
+    const onSameDoc = (d) => {
+      if (d.frameId !== 0 || loading.has(d.tabId)) return;
+      on(d);
+    };
     const t = setTimeout(done, timeout);
-    browser.webNavigation.onCompleted.addListener(on);
-    browser.webNavigation.onErrorOccurred.addListener(on);
+    for (const e of ends) e.addListener(on);
+    for (const e of sameDoc) e.addListener(onSameDoc);
+    nav.onBeforeNavigate?.addListener(onStart);
     void Promise.resolve(tab).then((id) => {
       tabId = id;
       if (id < 0 || seen.has(id)) done();

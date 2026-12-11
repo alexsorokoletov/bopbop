@@ -295,17 +295,26 @@ export class FirefoxTab implements OverlayTab {
   /** Synthetic input and attached BiDi answer dialogs with dialogs-main.js (the user's profile lacks the prefs that make
    * native prompts reliable): give it the policy before any action that can open a dialog, and log its dialogs after. */
   async withDialogs<T>(fid: number, fn: () => Promise<T>): Promise<T> {
-    if (this.inputBackend === 'bidi' && !this.#controller?.dialogShim) return fn();
-    // The text goes only into a frame of the site it was set on, and only when that frame's origin can be read.
+    if (!this.usesDialogShim) return fn();
+    await this.syncDialogPolicy(fid);
+    const r = await fn();
+    await this.#dialogLog(fid);
+    return r;
+  }
+
+  get usesDialogShim() {
+    return this.inputBackend !== 'bidi' || !!this.#controller?.dialogShim;
+  }
+
+  /** Gives the dialog policy to the shim in frame fid. The text goes only into a frame of the site it was set on, and
+   * only when that frame's origin can be read. */
+  async syncDialogPolicy(fid: number) {
     let text: string | undefined;
     if (this.dialogPolicy.text !== undefined) {
       if ((await this.origin(this.mainId)) !== this.dialogPolicy.origin) this.dialogPolicy = { accept: this.dialogPolicy.accept }; // the page left that site
       else if (fid === this.mainId || (await this.origin(fid)) === this.dialogPolicy.origin) text = this.dialogPolicy.text;
     }
     await this.synth(fid, 'setDialogPolicy', [{ accept: this.dialogPolicy.accept, text }]).catch(() => {});
-    const r = await fn();
-    await this.#dialogLog(fid);
-    return r;
   }
 
   /** A frame's origin, or null when it cannot be read or is opaque ("null"). */
@@ -339,13 +348,20 @@ export class FirefoxTab implements OverlayTab {
   async #withModifiers<T>(mods: ModifierFlags | undefined, fn: () => Promise<T>): Promise<T> {
     const keys = mods ? MODIFIER_KEYS.filter(([flag]) => mods[flag]).map(([, key]) => key) : [];
     if (!keys.length) return fn();
-    const kbd = (type: 'keyDown' | 'keyUp', list: string[]) => this.#actions([{ type: 'key', id: 'kbd', actions: list.map((value) => ({ type, value })) }]);
-    await kbd('keyDown', keys);
     try {
+      // inside the try: a key down that reached Firefox but lost its reply is released too
+      await this.#actions([{ type: 'key', id: 'kbd', actions: keys.map((value) => ({ type: 'keyDown' as const, value })) }]);
       return await fn();
     } finally {
-      await kbd('keyUp', [...keys].reverse());
+      // releaseActions lifts every held key and button, and still goes out after the call's deadline
+      await this.#releaseInput();
     }
+  }
+
+  async #releaseInput() {
+    const c = this.#controller!;
+    const context = await c.bidiMap!.get(this.tabId);
+    await c.bidi!.send('input.releaseActions', { context });
   }
 
   async press(fid: number, combo: string) {
@@ -1036,6 +1052,7 @@ export class FirefoxController {
         const ref = await tab.locate(st.ref);
         fid = tab.frameForRef(ref);
         await tab.call(fid, 'focus', [ref, {}]);
+        tab.lastKeyFrame = fid; // focus stays there: a later press without a ref goes to the same frame
       }
       const keys = Array.isArray(st.press) ? st.press : String(st.press).trim().split(/\s+/);
       for (const k of keys) await tab.press(fid, k);
@@ -1099,6 +1116,8 @@ export class FirefoxController {
       const origin = st.text === undefined ? null : await tab.origin(tab.mainId);
       // fail closed: text for a page whose origin cannot be read is never kept
       tab.dialogPolicy = origin ? { accept, text: st.text, origin } : { accept };
+      // a dialog the page opens later, with no agent step around it, gets the new answer too
+      if (tab.usesDialogShim) await tab.syncDialogPolicy(tab.mainId);
       return '(applies to next dialogs)';
     }
     throw new Error(`unknown step ${JSON.stringify(st)}`);

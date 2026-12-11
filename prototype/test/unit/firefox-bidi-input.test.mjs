@@ -341,7 +341,7 @@ test('attached BiDi keeps the extension dialog shim: policy before, dialog log a
   assert.equal(r.ok, true, r.text);
   assert.equal(actions().length, 2); // trusted click and key press
   const policies = calls.filter((x) => x.fn === 'setDialogPolicy');
-  assert.equal(policies.length, 2);
+  assert.equal(policies.length, 3); // the dialog step itself, then before the click and the press
   assert.deepEqual(policies[0].args, [{ accept: false, text: undefined }]);
   assert.equal(calls.filter((x) => x.fn === 'takeDialogLog').length, 2);
   assert.match(r.text, /dialog confirm "Delete\?" accepted/);
@@ -353,10 +353,10 @@ test('attached BiDi: click_xy and eval also apply the dialog policy and read the
   assert.equal(r.ok, true, r.text);
   assert.deepEqual(
     calls.filter((x) => x.fn === 'setDialogPolicy').map((x) => x.args),
-    [[{ accept: false, text: undefined }]],
+    [[{ accept: false, text: undefined }], [{ accept: false, text: undefined }]],
   );
   await c.evaluate({ expression: 'confirm("x")', diff: false });
-  assert.equal(calls.filter((x) => x.fn === 'setDialogPolicy').length, 2);
+  assert.equal(calls.filter((x) => x.fn === 'setDialogPolicy').length, 3);
   assert.equal(calls.filter((x) => x.fn === 'takeDialogLog').length, 2);
 });
 
@@ -678,15 +678,17 @@ test('a new pairing token ends the paired sessions: their tabs never pass to the
 });
 
 test('BiDi click holds the modifier keys down around the click and releases them after', async (t) => {
-  const { c, actions } = await fixture(t);
+  const { c, actions, sent } = await fixture(t);
   const r = await c.act([{ click: 'e1', modifiers: ['Shift', 'Meta'] }], { snapshot: 'none' });
   assert.equal(r.ok, true, r.text);
   const seq = actions().flatMap((a) => a.actions.map((src) => src.actions.map((x) => `${src.type}:${x.type}${x.value ? `:${x.value}` : ''}`)).flat());
   const down = seq.indexOf('key:keyDown:\uE008'),
-    click = seq.indexOf('pointer:pointerDown'),
-    up = seq.indexOf('key:keyUp:\uE008');
-  assert.ok(down >= 0 && down < click && click < up, seq.join(' '));
-  assert.ok(seq.includes('key:keyDown:\uE03D') && seq.includes('key:keyUp:\uE03D'), 'Meta too');
+    click = seq.indexOf('pointer:pointerDown');
+  assert.ok(down >= 0 && down < click, seq.join(' '));
+  assert.ok(seq.includes('key:keyDown:\uE03D'), 'Meta too');
+  // the keys go up with releaseActions, after the click
+  const methods = sent.map((x) => x.method);
+  assert.ok(methods.lastIndexOf('input.releaseActions') > methods.lastIndexOf('input.performActions'), methods.join());
 });
 
 test('an unknown click modifier is refused before any input', async (t) => {
@@ -784,4 +786,123 @@ test('extension: a new tab whose page loads while it joins the group does not wa
   assert.equal(info.tabId, 9);
   assert.ok(Date.now() - t0 < 2000);
   assert.equal(listeners.completed.size, 0, 'no listener is left behind');
+});
+
+test('a modifier click past its deadline still releases the held keys (input.releaseActions)', async (t) => {
+  const { checkBidiCommand } = await import('../../src/firefox/deadline.ts');
+  const { runCall } = await import('../../src/call.ts');
+  const { c, bidi, sent } = await fixture(t);
+  const state = { expired: false };
+  const send = bidi.send.bind(bidi);
+  bidi.send = async (method, params) => {
+    checkBidiCommand(method); // as the real transport does
+    const r = await send(method, params);
+    if (method === 'input.performActions' && params.actions[0].type === 'key' && params.actions[0].actions[0].type === 'keyDown') state.expired = true;
+    return r;
+  };
+  const r = await runCall(state, () => c.act([{ click: 'e1', modifiers: ['Shift'] }], { snapshot: 'none' }));
+  assert.equal(r.ok, false, 'the click stopped at the deadline');
+  assert.ok(
+    sent.some((x) => x.method === 'input.releaseActions' && x.params.context === 'top-7'),
+    sent.map((x) => x.method).join(),
+  );
+});
+
+test('a modifier key down that fails after it reached Firefox is still released', async (t) => {
+  const { c, bidi, sent } = await fixture(t);
+  const send = bidi.send.bind(bidi);
+  bidi.send = async (method, params) => {
+    const r = await send(method, params);
+    if (method === 'input.performActions' && params.actions[0].type === 'key') throw new Error('the reply was lost');
+    return r;
+  };
+  const r = await c.act([{ click: 'e1', modifiers: ['Shift'] }], { snapshot: 'none' });
+  assert.equal(r.ok, false);
+  assert.ok(sent.some((x) => x.method === 'input.releaseActions'));
+});
+
+test('a dialog step gives the new policy to the page shim at once (an async dialog after it gets the new answer)', async (t) => {
+  const { c, calls } = await fixture(t, { synthetic: true });
+  await c.act([{ click: 'e1' }], { snapshot: 'none' }); // installs accept
+  const r = await c.act([{ dialog: 'dismiss' }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  const last = calls.filter((x) => x.fn === 'setDialogPolicy' && x.frameId === 0).at(-1);
+  assert.equal(last.args[0].accept, false);
+});
+
+test('a press with an iframe ref keeps later presses in that frame', async (t) => {
+  const { c, tab, calls } = await fixture(t, { synthetic: true });
+  await tab.snapshot();
+  const r = await c.act([{ press: 'Tab', ref: 'f1e1' }, { press: 'Enter' }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  const presses = calls.filter((x) => x.fn === 'press');
+  assert.deepEqual(
+    presses.map((x) => x.frameId),
+    [9, 9],
+  );
+});
+
+function navHarness() {
+  const names = ['onBeforeNavigate', 'onCommitted', 'onCompleted', 'onErrorOccurred', 'onReferenceFragmentUpdated', 'onHistoryStateUpdated'];
+  const listeners = Object.fromEntries(names.map((n) => [n, new Set()]));
+  const webNavigation = Object.fromEntries(
+    names.map((n) => [n, { addListener: (fn) => listeners[n].add(fn), removeListener: (fn) => listeners[n].delete(fn) }]),
+  );
+  const event = () => ({ addListener() {}, removeListener() {} });
+  const noop = async () => {};
+  let onUpdate = () => {};
+  const browser = {
+    webNavigation,
+    scripting: { executeScript: noop },
+    tabs: {
+      onCreated: event(),
+      onRemoved: event(),
+      onActivated: event(),
+      async update(id, { url }) {
+        onUpdate(url);
+        return { id };
+      },
+      async get(id) {
+        return { id, url: 'http://127.0.0.1:1/a#b', title: 'A', windowId: 1 };
+      },
+    },
+    tabGroups: { update: noop },
+    runtime: { onMessage: event(), onStartup: event() },
+    storage: { local: { get: async () => ({ token: '', tokenSource: 'native' }) }, onChanged: event() },
+    action: { setBadgeText: noop, setBadgeBackgroundColor: noop, setTitle: noop, onClicked: event() },
+    alarms: { create() {}, onAlarm: event() },
+  };
+  const context = vm.createContext({ browser, setInterval() {}, setTimeout, clearTimeout, crypto: globalThis.crypto });
+  vm.runInContext(
+    readFileSync(new URL('../../firefox-extension/src/background.js', import.meta.url), 'utf8') + '\n globalThis.api = { sessions, commands };',
+    context,
+  );
+  const fire = (name, d) => {
+    for (const fn of listeners[name]) fn({ tabId: 5, frameId: 0, ...d });
+  };
+  return { ...context.api, listeners, fire, setOnUpdate: (fn) => (onUpdate = fn) };
+}
+
+const settle = (p, ms = 1500) => Promise.race([p, new Promise((r) => setTimeout(() => r('stalled'), ms))]);
+
+test('extension: a navigation to another fragment of the same page does not wait for the load timeout', async () => {
+  const h = navHarness();
+  h.setOnUpdate((url) => setTimeout(() => h.fire('onReferenceFragmentUpdated', { url }), 5));
+  const before = Object.fromEntries(Object.entries(h.listeners).map(([n, set]) => [n, set.size])); // the add-on's own
+  const r = await settle(h.commands.navigate(h.sessions[0], { tabId: 5, url: 'http://127.0.0.1:1/a#b' }));
+  assert.notEqual(r, 'stalled');
+  for (const [name, set] of Object.entries(h.listeners)) assert.equal(set.size, before[name], `${name} listener left behind`);
+});
+
+test('extension: a page that changes its history while it loads still waits for the load', async () => {
+  const h = navHarness();
+  h.setOnUpdate((url) =>
+    setTimeout(() => {
+      h.fire('onBeforeNavigate', { url });
+      h.fire('onHistoryStateUpdated', { url: url + '?router' }); // the new page's router rewrites its URL early
+    }, 5),
+  );
+  const r = await settle(h.commands.navigate(h.sessions[0], { tabId: 5, url: 'http://127.0.0.1:1/spa' }), 300);
+  assert.equal(r, 'stalled', 'the history change of the loading page did not end the wait');
+  h.fire('onCompleted', { url: 'http://127.0.0.1:1/spa' });
 });
