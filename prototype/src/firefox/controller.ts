@@ -63,7 +63,8 @@ export class FirefoxTab implements OverlayTab {
   networkCollector?: Promise<string | undefined>;
   lastLines: string[] | null = null;
   lastKeyFrame: number | null = null;
-  dialogPolicy = { accept: true, text: undefined as string | undefined };
+  /** origin: the site the prompt text was set on; a page of another site never gets the text (the shim keeps it in the DOM). */
+  dialogPolicy: { accept: boolean; text?: string; origin?: string | null } = { accept: true };
   emulation: FirefoxEmulation = { geoOrigins: new Set() };
   #link: FirefoxLink;
   #controller?: FirefoxController;
@@ -272,7 +273,10 @@ export class FirefoxTab implements OverlayTab {
    * native prompts reliable): give it the policy before any action that can open a dialog, and log its dialogs after. */
   async withDialogs<T>(fid: number, fn: () => Promise<T>): Promise<T> {
     if (this.inputBackend === 'bidi' && !this.#controller?.dialogShim) return fn();
-    await this.synth(fid, 'setDialogPolicy', [this.dialogPolicy]).catch(() => {});
+    if (this.dialogPolicy.text !== undefined && (await this.synth(this.mainId, 'origin').catch(() => null)) !== this.dialogPolicy.origin)
+      this.dialogPolicy = { accept: this.dialogPolicy.accept }; // the page left the site the text was set for
+    const { accept, text } = this.dialogPolicy;
+    await this.synth(fid, 'setDialogPolicy', [{ accept, text }]).catch(() => {});
     const r = await fn();
     await this.#dialogLog(fid);
     return r;
@@ -1007,7 +1011,8 @@ export class FirefoxController {
       return this.#scrollUntil(tab, fid, { ref, text: st.until, dy: st.dy ?? 0.8 }, st.max ?? 400);
     }
     if (st.dialog !== undefined) {
-      tab.dialogPolicy = { accept: st.dialog !== 'dismiss', text: st.text };
+      const origin = st.text === undefined ? null : await tab.synth(tab.mainId, 'origin').catch(() => null);
+      tab.dialogPolicy = { accept: st.dialog !== 'dismiss', text: st.text, origin };
       return '(applies to next dialogs)';
     }
     throw new Error(`unknown step ${JSON.stringify(st)}`);

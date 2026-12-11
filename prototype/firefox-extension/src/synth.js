@@ -249,5 +249,7 @@
     return log;
   }
 
-  globalThis.__bbmSynth = { click, clickXY, hover, insertText, press, drag, checked, frameBox, canvasBox, setDialogPolicy, takeDialogLog };
+  const origin = () => location.origin;
+
+  globalThis.__bbmSynth = { click, clickXY, hover, insertText, press, drag, checked, frameBox, canvasBox, setDialogPolicy, takeDialogLog, origin };
 })();

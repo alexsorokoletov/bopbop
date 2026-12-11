@@ -119,3 +119,28 @@ test('the default add-on location resolves from the source checkout when the add
   const dir = firefoxAddonDir();
   if (dir) assert.match(dir, /firefox-extension/);
 });
+
+test('prompt text set for one site is never written into a page of another site', async () => {
+  const link = fakeLink();
+  let origin = 'http://127.0.0.1:1111';
+  const send = link.send.bind(link);
+  link.send = (method, p) => (method === 'call' && p.fn === 'origin' ? (link.calls.push({ method, ...p }), origin) : send(method, p));
+  const c = new FirefoxController(link);
+  await c.newTab();
+  const policies = () => link.calls.filter((x) => x.fn === 'setDialogPolicy').map((x) => x.args[0]);
+  await c.act([{ dialog: 'accept', text: 'site-a answer' }, { click: 'e1' }], {
+    snapshot: 'none',
+  });
+  assert.equal(policies().at(-1).text, 'site-a answer', 'the site the answer was set on gets it');
+  origin = 'http://127.0.0.1:2222';
+  await c.act([{ click: 'e1' }], { snapshot: 'none' });
+  assert.equal(policies().at(-1).text, undefined, 'another site never gets it');
+  assert.equal(policies().at(-1).accept, true, 'the accept policy still applies');
+  origin = 'http://127.0.0.1:1111';
+  await c.act([{ click: 'e1' }], { snapshot: 'none' });
+  assert.equal(policies().at(-1).text, undefined, 'after leaving the site the answer is gone');
+  assert.ok(
+    policies().every((p) => !('origin' in p)),
+    'the origin stays in the server',
+  );
+});
