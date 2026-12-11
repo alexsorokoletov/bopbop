@@ -164,9 +164,21 @@ class Session {
       (touched.has(id) ? keep : close).push(id);
       touched.delete(id);
     }
+    // the user's tabs from here on: the page gets its own alert/confirm/prompt and window.open back
+    for (const tabId of keep) await browser.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', func: unhookPage }).catch(() => {});
     if (keep.length) await browser.tabs.ungroup(keep).catch(() => {});
     if (close.length) await browser.tabs.remove(close).catch(() => {});
   }
+}
+
+// Runs in the page world: undoes dialogs-main.js and popup-main.js (newest first, so the natives come back last).
+function unhookPage() {
+  const hooks = globalThis.__bbmUnhooks || [];
+  delete globalThis.__bbmUnhooks;
+  for (const f of hooks.reverse())
+    try {
+      f();
+    } catch {}
 }
 
 const sessions = Array.from({ length: SLOTS }, (_, i) => new Session(i));
@@ -438,13 +450,20 @@ async function updateBadge() {
   await browser.action.setTitle({ title: n ? `bopbop: ${n} agent session${n === 1 ? '' : 's'} connected` : 'bopbop: no agent connected' }).catch(() => {});
 }
 
-browser.storage.onChanged.addListener((ch) => {
+browser.storage.onChanged.addListener(async (ch) => {
   if (!ch.token) return;
-  for (const s of sessions) {
-    s.ws?.close();
-    s.ws = null;
-    s.nextTry = 0;
-  }
+  // the socket's onclose skips a replaced socket: end each session here, so its tabs never pass to the next pairing
+  await Promise.all(
+    sessions.map((s) => {
+      const paired = s.ready || s.tabs.size > 0;
+      s.ws?.close();
+      s.ws = null;
+      s.ready = false;
+      s.nextTry = 0;
+      return paired ? s.end() : Promise.resolve();
+    }),
+  );
+  void updateBadge();
   void connectAll();
 });
 browser.action.onClicked.addListener(() => void browser.runtime.openOptionsPage());

@@ -44,6 +44,25 @@ const KEYS: Record<string, string> = {
   Cmd: '\uE03D',
 };
 
+export type ModifierFlags = { shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean };
+const MODIFIER_KEYS: [keyof ModifierFlags, string][] = [
+  ['shiftKey', KEYS.Shift],
+  ['ctrlKey', KEYS.Control],
+  ['altKey', KEYS.Alt],
+  ['metaKey', KEYS.Meta],
+];
+/** act's modifiers (["Shift", "Meta"]...) as event flags; undefined when there are none. Unknown names are refused. */
+export function modifierFlags(list: string[] | undefined): ModifierFlags | undefined {
+  if (!list?.length) return undefined;
+  const f: ModifierFlags = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false };
+  for (const m of list) {
+    const k = ({ Shift: 'shiftKey', Control: 'ctrlKey', Ctrl: 'ctrlKey', Alt: 'altKey', Meta: 'metaKey', Cmd: 'metaKey' } as const)[m];
+    if (!k) throw new Error(`unknown modifier ${JSON.stringify(m)} (Shift, Control, Alt, Meta)`);
+    f[k] = true;
+  }
+  return f;
+}
+
 export const NOT_IN_FIREFOX = (tool: string) =>
   `${tool} is not supported in Firefox yet (bopbop Firefox preview: tabs, navigate, snapshot, act, screenshot, wait, read and extract work). Use Chrome for ${tool}.`;
 
@@ -273,13 +292,22 @@ export class FirefoxTab implements OverlayTab {
    * native prompts reliable): give it the policy before any action that can open a dialog, and log its dialogs after. */
   async withDialogs<T>(fid: number, fn: () => Promise<T>): Promise<T> {
     if (this.inputBackend === 'bidi' && !this.#controller?.dialogShim) return fn();
-    if (this.dialogPolicy.text !== undefined && (await this.synth(this.mainId, 'origin').catch(() => null)) !== this.dialogPolicy.origin)
-      this.dialogPolicy = { accept: this.dialogPolicy.accept }; // the page left the site the text was set for
-    const { accept, text } = this.dialogPolicy;
-    await this.synth(fid, 'setDialogPolicy', [{ accept, text }]).catch(() => {});
+    // The text goes only into a frame of the site it was set on, and only when that frame's origin can be read.
+    let text: string | undefined;
+    if (this.dialogPolicy.text !== undefined) {
+      if ((await this.origin(this.mainId)) !== this.dialogPolicy.origin) this.dialogPolicy = { accept: this.dialogPolicy.accept }; // the page left that site
+      else if (fid === this.mainId || (await this.origin(fid)) === this.dialogPolicy.origin) text = this.dialogPolicy.text;
+    }
+    await this.synth(fid, 'setDialogPolicy', [{ accept: this.dialogPolicy.accept, text }]).catch(() => {});
     const r = await fn();
     await this.#dialogLog(fid);
     return r;
+  }
+
+  /** A frame's origin, or null when it cannot be read or is opaque ("null"). */
+  async origin(fid: number): Promise<string | null> {
+    const o = await this.synth(fid, 'origin').catch(() => null);
+    return typeof o === 'string' && o !== '' && o !== 'null' ? o : null;
   }
 
   async #dialogLog(fid: number) {
@@ -290,15 +318,28 @@ export class FirefoxTab implements OverlayTab {
       );
   }
 
-  async click(ref: string) {
+  async click(ref: string, mods?: ModifierFlags) {
     const fid = this.frameForRef(ref);
     if (this.inputBackend === 'bidi') {
       this.lastKeyFrame = fid;
       const p = await this.point(ref);
-      await this.withDialogs(fid, () => this.clickXY(p.x, p.y));
+      await this.withDialogs(fid, () => this.#withModifiers(mods, () => this.clickXY(p.x, p.y)));
       return p.covered ? `covered by ${p.covered}` : '';
     }
-    return this.withDialogs(fid, () => this.synth(fid, 'click', [ref]));
+    return this.withDialogs(fid, () => this.synth(fid, 'click', mods ? [ref, mods] : [ref]));
+  }
+
+  /** Holds the modifier keys down around fn (real key input: Shift-click selects a range, Ctrl/Cmd-click opens a tab). */
+  async #withModifiers<T>(mods: ModifierFlags | undefined, fn: () => Promise<T>): Promise<T> {
+    const keys = mods ? MODIFIER_KEYS.filter(([flag]) => mods[flag]).map(([, key]) => key) : [];
+    if (!keys.length) return fn();
+    const kbd = (type: 'keyDown' | 'keyUp', list: string[]) => this.#actions([{ type: 'key', id: 'kbd', actions: list.map((value) => ({ type, value })) }]);
+    await kbd('keyDown', keys);
+    try {
+      return await fn();
+    } finally {
+      await kbd('keyUp', [...keys].reverse());
+    }
   }
 
   async press(fid: number, combo: string) {
@@ -718,10 +759,13 @@ export class FirefoxController {
     // Map before loading the requested page, which can open a native dialog during navigation.
     const info = await this.link.send('tabs.create', { url: this.bidi ? 'about:blank' : url, active: this.front }, 20000);
     const sid = this.#register(info.tabId);
-    this.current = sid;
+    this.#setCurrent(sid); // a call past its deadline keeps the current tab (the agent may have picked another)
     if (this.bidi) {
       await this.#startCollector(this.tabs.get(sid)!.tab);
-      if (url !== 'about:blank') await this.tabs.get(sid)!.tab.send('navigate', { url }, 30000);
+      if (url !== 'about:blank') {
+        checkCall(`navigating to ${url}`);
+        await this.tabs.get(sid)!.tab.send('navigate', { url }, 30000);
+      }
     }
     if (settle && url !== 'about:blank')
       await this.tabs
@@ -910,8 +954,6 @@ export class FirefoxController {
   }
 
   async #step(tab: FirefoxTab, st: Step): Promise<string> {
-    const target = st.click ?? st.type ?? st.select;
-    if (typeof target === 'string' && REF.test(target)) tab.lastKeyFrame = tab.frameForRef(target);
     if (st.navigate !== undefined) {
       await tab.send('navigate', { url: st.navigate }, 30000);
       tab.reset();
@@ -929,23 +971,30 @@ export class FirefoxController {
     if (st.click !== undefined) {
       if (st.button && st.button !== 'left') throw new Error(NOT_IN_FIREFOX(`${st.button} click`));
       const ref = await tab.locate(st.click);
+      tab.lastKeyFrame = tab.frameForRef(ref); // a click focuses: later presses go to its frame
       await this.#show(tab, 'click', ref);
       this.overlay?.click(tab);
-      const r = await tab.click(ref);
-      if (st.count === 2) await tab.click(ref);
+      const mods = modifierFlags(st.modifiers);
+      const r = await tab.click(ref, mods);
+      if (st.count === 2) await tab.click(ref, mods);
       return r || '';
     }
     if (st.type !== undefined) {
       const ref = await tab.locate(st.type);
       const fid = tab.frameForRef(ref);
+      tab.lastKeyFrame = fid;
       const info = await tab.call(fid, 'info', [ref]);
       await this.#show(tab, 'type', ref);
       if (info.tag === 'select' || ['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'].includes(info.type)) {
         await tab.call(fid, 'setValue', [ref, String(st.text ?? '')]);
       } else {
         await tab.click(ref).catch(() => {});
+        const text = String(st.text ?? '');
         await tab.call(fid, 'focus', [ref, { clear: st.clear !== false }]);
-        await tab.insertText(fid, String(st.text ?? ''));
+        // focus with clear only selects the old value; an empty text would leave it, so empty the field
+        if (text === '') {
+          if (st.clear !== false) await tab.call(fid, 'setValue', [ref, '']);
+        } else await tab.insertText(fid, text);
       }
       if (st.submit) await tab.press(fid, 'Enter');
       return '';
@@ -967,7 +1016,11 @@ export class FirefoxController {
       await tab.hover(ref);
       return '';
     }
-    if (st.select !== undefined) return this.#select(tab, await tab.locate(st.select), st.value ?? st.values ?? '');
+    if (st.select !== undefined) {
+      const ref = await tab.locate(st.select);
+      tab.lastKeyFrame = tab.frameForRef(ref);
+      return this.#select(tab, ref, st.value ?? st.values ?? '');
+    }
     if (st.check !== undefined || st.uncheck !== undefined) {
       const ref = await tab.locate((st.check ?? st.uncheck)!);
       const fid = tab.frameForRef(ref);
@@ -1011,8 +1064,10 @@ export class FirefoxController {
       return this.#scrollUntil(tab, fid, { ref, text: st.until, dy: st.dy ?? 0.8 }, st.max ?? 400);
     }
     if (st.dialog !== undefined) {
-      const origin = st.text === undefined ? null : await tab.synth(tab.mainId, 'origin').catch(() => null);
-      tab.dialogPolicy = { accept: st.dialog !== 'dismiss', text: st.text, origin };
+      const accept = st.dialog !== 'dismiss';
+      const origin = st.text === undefined ? null : await tab.origin(tab.mainId);
+      // fail closed: text for a page whose origin cannot be read is never kept
+      tab.dialogPolicy = origin ? { accept, text: st.text, origin } : { accept };
       return '(applies to next dialogs)';
     }
     throw new Error(`unknown step ${JSON.stringify(st)}`);

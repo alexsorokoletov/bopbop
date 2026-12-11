@@ -144,3 +144,128 @@ test('prompt text set for one site is never written into a page of another site'
     'the origin stays in the server',
   );
 });
+
+// wraps the fake link: handle(method, params) returns undefined to fall through to the default answers
+function wrap(link, handle) {
+  const send = link.send.bind(link);
+  link.send = async (method, p = {}) => {
+    const r = await handle(method, p);
+    if (r !== undefined) {
+      link.calls.push({ method, ...p });
+      return r;
+    }
+    return send(method, p);
+  };
+  return link;
+}
+const lastPolicy = (link, frameId) => link.calls.filter((x) => x.fn === 'setDialogPolicy' && (frameId === undefined || x.frameId === frameId)).at(-1)?.args[0];
+
+test('dialog text goes only to a frame of the site it was set on, not to a cross-site iframe', async () => {
+  const origins = { 0: 'http://127.0.0.1:1111', 5: 'http://127.0.0.1:2222' };
+  const link = wrap(fakeLink(), (m, p) => (m === 'call' && p.fn === 'origin' ? origins[p.frameId] : undefined));
+  const c = new FirefoxController(link);
+  await c.newTab();
+  const tab = await c.tab();
+  await c.act([{ dialog: 'accept', text: 'site-a answer' }], { snapshot: 'none' });
+  await tab.withDialogs(5, async () => {});
+  assert.equal(lastPolicy(link, 5).text, undefined, 'the cross-site iframe never gets the text');
+  await tab.withDialogs(0, async () => {});
+  assert.equal(lastPolicy(link, 0).text, 'site-a answer', 'the main page of that site still does');
+});
+
+test('dialog text fails closed: no text when the origin cannot be read or is opaque', async () => {
+  const run = async (originAtSet, originAtUse) => {
+    let origin = originAtSet;
+    const link = wrap(fakeLink(), (m, p) => {
+      if (m !== 'call' || p.fn !== 'origin') return undefined;
+      if (origin instanceof Error) throw origin;
+      return origin;
+    });
+    const c = new FirefoxController(link);
+    await c.newTab();
+    const tab = await c.tab();
+    await c.act([{ dialog: 'accept', text: 'secret' }], { snapshot: 'none' });
+    origin = originAtUse;
+    await tab.withDialogs(0, async () => {});
+    return lastPolicy(link, 0);
+  };
+  const ok = 'http://127.0.0.1:1111';
+  assert.equal((await run(ok, ok)).text, 'secret', 'control: a readable, equal origin gets the text');
+  assert.equal((await run(new Error('no frame'), ok)).text, undefined, 'lookup fails when the text is set');
+  assert.equal((await run(ok, new Error('no frame'))).text, undefined, 'lookup fails when the text is used');
+  assert.equal((await run('null', 'null')).text, undefined, 'opaque origin');
+  assert.equal((await run(ok, ok)).accept, true);
+  assert.equal((await run(new Error('x'), ok)).accept, true, 'accept still applies');
+});
+
+test('a locator in an iframe makes that frame the keyboard frame for the next press', async () => {
+  const link = wrap(fakeLink(), (m, p) => (m === 'call' && p.fn === 'locate' ? (p.frameId === 5 ? { ref: 'f1e2' } : { ref: null }) : undefined));
+  const c = new FirefoxController(link);
+  await c.newTab();
+  const tab = await c.tab();
+  tab.prefixFor(5);
+  const r = await c.act([{ type: 'css=input', text: 'x' }, { press: 'Enter' }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  const press = link.calls.filter((x) => x.fn === 'press').at(-1);
+  assert.equal(press.frameId, 5, 'Enter goes to the iframe the text went to');
+});
+
+test('typing an empty text clears the old value', async () => {
+  const link = fakeLink();
+  const c = new FirefoxController(link);
+  await c.newTab();
+  const r = await c.act([{ type: 'e1', text: '' }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  assert.ok(
+    link.calls.some((x) => x.fn === 'setValue' && x.args[0] === 'e1' && x.args[1] === ''),
+    'the field is emptied',
+  );
+});
+
+test('a new tab whose call passed its deadline does not become the current tab', async () => {
+  const link = wrap(fakeLink(), async (m) => {
+    if (m !== 'tabs.create') return undefined;
+    await new Promise((r) => setTimeout(r, 80));
+    return { tabId: 9, url: 'about:blank', title: '' };
+  });
+  const c = new FirefoxController(link);
+  const before = c.current;
+  const state = { expired: false };
+  setTimeout(() => (state.expired = true), 20);
+  await assert.rejects(
+    runCall(state, () => c.newTab('http://127.0.0.1:1111/')),
+    /passed its deadline/,
+  );
+  assert.equal(c.current, before, 'the current tab did not move');
+});
+
+test('click modifiers reach the synthetic click', async () => {
+  const link = fakeLink();
+  const c = new FirefoxController(link);
+  await c.newTab();
+  const r = await c.act([{ click: 'e1', modifiers: ['Shift', 'Meta'] }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  const click = link.calls.filter((x) => x.fn === 'click').at(-1);
+  assert.deepEqual(click.args[1], { shiftKey: true, ctrlKey: false, altKey: false, metaKey: true });
+});
+
+test('the Firefox executable is found per platform, and FIREFOX wins', async () => {
+  const { firefoxExecutable } = await import('../../src/firefox/launch.ts');
+  const none = () => false;
+  assert.equal(firefoxExecutable({ env: { FIREFOX: '/opt/ff/firefox' }, platform: 'linux', exists: none, onPath: () => null }), '/opt/ff/firefox');
+  assert.equal(
+    firefoxExecutable({ env: {}, platform: 'darwin', exists: (p) => p === '/Applications/Firefox.app/Contents/MacOS/firefox', onPath: () => null }),
+    '/Applications/Firefox.app/Contents/MacOS/firefox',
+  );
+  assert.equal(
+    firefoxExecutable({ env: {}, platform: 'linux', exists: none, onPath: (n) => (n === 'firefox' ? '/usr/bin/firefox' : null) }),
+    '/usr/bin/firefox',
+  );
+  const win = 'C:\\Program Files\\Mozilla Firefox\\firefox.exe';
+  assert.equal(firefoxExecutable({ env: { ProgramFiles: 'C:\\Program Files' }, platform: 'win32', exists: (p) => p === win, onPath: () => null }), win);
+  assert.equal(
+    firefoxExecutable({ env: {}, platform: 'win32', exists: none, onPath: (n) => (n === 'firefox.exe' ? 'D:\\ff\\firefox.exe' : null) }),
+    'D:\\ff\\firefox.exe',
+  );
+  assert.throws(() => firefoxExecutable({ env: {}, platform: 'linux', exists: none, onPath: () => null }), /Firefox not found.*FIREFOX/);
+});

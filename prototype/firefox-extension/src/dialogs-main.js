@@ -15,6 +15,13 @@
     l.push(entry);
     html().dataset.bbmDialogLog = JSON.stringify(l);
   };
+  // the originals come back when the agent hands the tab back to the user (background.js Session.end)
+  const native = { alert: window.alert, confirm: window.confirm, prompt: window.prompt };
+  (window.__bbmUnhooks ??= []).push(() => {
+    Object.assign(window, native);
+    delete html()?.dataset.bbmDialog;
+    delete html()?.dataset.bbmDialogLog;
+  });
   window.alert = function (message) {
     log({ type: 'alert', message: String(message ?? ''), accept: true });
   };

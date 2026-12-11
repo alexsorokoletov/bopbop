@@ -3,7 +3,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, posix, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { FirefoxBidi } from './bidi.ts';
@@ -13,6 +13,37 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // The npm package ships the built add-on next to the server (dist/npm/firefox-extension, see build:npm);
 // a source checkout has it in firefox-extension/dist after the add-on build.
 const ADDON_DIRS = [fileURLToPath(new URL('../firefox-extension', import.meta.url)), fileURLToPath(new URL('../../firefox-extension/dist', import.meta.url))];
+
+/** An executable name found in PATH, or null. */
+function onSystemPath(name: string, env: Record<string, string | undefined>, platform: string): string | null {
+  const p = platform === 'win32' ? win32 : posix;
+  for (const dir of (env.PATH ?? env.Path ?? '').split(p.delimiter).filter(Boolean)) {
+    const full = p.join(dir, name);
+    if (existsSync(full)) return full;
+  }
+  return null;
+}
+
+/** The Firefox to launch: FIREFOX, else the usual install place on this platform, else firefox in PATH. */
+export function firefoxExecutable({
+  env = process.env,
+  platform = process.platform,
+  exists = existsSync,
+  onPath = (name: string) => onSystemPath(name, env, platform),
+} = {}): string {
+  if (env.FIREFOX) return env.FIREFOX;
+  const places =
+    platform === 'darwin'
+      ? ['/Applications/Firefox.app/Contents/MacOS/firefox']
+      : platform === 'win32'
+        ? [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && win32.join(env.LOCALAPPDATA, 'Programs')]
+            .filter((d): d is string => !!d)
+            .map((d) => win32.join(d, 'Mozilla Firefox', 'firefox.exe'))
+        : [];
+  const found = places.find((p) => exists(p)) ?? onPath(platform === 'win32' ? 'firefox.exe' : 'firefox');
+  if (!found) throw new Error('Firefox not found: install Firefox, or set FIREFOX to the path of its executable.');
+  return found;
+}
 
 /** The first directory that holds a built add-on (manifest.json), or undefined. */
 export function firefoxAddonDir(dirs = ADDON_DIRS): string | undefined {
@@ -94,7 +125,7 @@ export async function startFirefox({
   dir = tmpdir(),
   headless = process.env.BBM_HEADLESS === '1',
   keep = false,
-  firefox = process.env.FIREFOX || '/Applications/Firefox.app/Contents/MacOS/firefox',
+  firefox = firefoxExecutable(),
   dist = firefoxAddonDir() ?? ADDON_DIRS[0],
   xpi = process.env.BBM_FF_XPI,
   prefs = [],

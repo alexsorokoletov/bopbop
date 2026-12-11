@@ -85,7 +85,9 @@ export class FirefoxLink {
     this.#onClose.push(fn);
   }
 
+  /** Unusable at once (the socket's close event comes later): the source then waits for a fresh pairing. */
   close() {
+    this.closed = true;
     this.#ws.close();
   }
 }

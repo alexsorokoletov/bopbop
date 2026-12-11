@@ -60,11 +60,12 @@
     for (let n = e; n; n = n.parentElement || n.getRootNode?.().host) n.setAttribute(HOVER, '');
   }
 
-  function click(ref) {
+  // mods: { shiftKey, ctrlKey, altKey, metaKey } on every mouse event (the page's handlers see them)
+  function click(ref, mods = {}) {
     const p = globalThis.__bbm.point(ref, {});
     if (p.error) throw new Error(p.error);
     const e = globalThis.__bbm.el(ref);
-    const xy = { clientX: p.x, clientY: p.y };
+    const xy = { clientX: p.x, clientY: p.y, ...mods };
     hoverEl(e, xy);
     const okDown = mouse(e, 'pointerdown', xy) & mouse(e, 'mousedown', xy);
     const f = focusable(e);

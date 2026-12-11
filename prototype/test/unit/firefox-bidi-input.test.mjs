@@ -61,6 +61,7 @@ async function fixture(t, { synthetic = false, dialogShim = false, draggable = f
       if (p.fn === 'point') return { x: p.args[0] === 'e2' ? 90 : 10.4, y: 20.6, covered: null };
       if (p.fn === 'frameBox') return { x: 100, y: 200 };
       if (p.fn === 'info') return { tag: 'input', type: 'text' };
+      if (p.fn === 'origin') return 'https://same.test';
       if (p.fn === 'fileInputIn') return p.args[0];
       if (p.fn === 'scrollState') return { x: 300, y: 200, h: 400, height: 2000, top: scrollTop };
       if (p.fn === 'scrollStep') {
@@ -542,4 +543,124 @@ test('Firefox frameBox measures scale and scales border and padding offsets', ()
   });
   vm.runInContext(readFileSync(new URL('../../firefox-extension/src/synth.js', import.meta.url), 'utf8'), context);
   assert.deepEqual(JSON.parse(JSON.stringify(context.__bbmSynth.frameBox('e1'))), { x: 62, y: 84, scaleX: 2, scaleY: 3 });
+});
+
+function addonHarness() {
+  const injections = [],
+    listeners = {},
+    removed = [],
+    ungrouped = [];
+  const event = (name) => ({
+    addListener(fn) {
+      (listeners[name] ??= []).push(fn);
+    },
+    removeListener() {},
+  });
+  const noop = async () => {};
+  const browser = {
+    webNavigation: { onCommitted: event('committed') },
+    scripting: {
+      async executeScript(p) {
+        injections.push(p);
+        return [{ result: null }];
+      },
+    },
+    tabs: {
+      onCreated: event('created'),
+      onRemoved: event('removed'),
+      onActivated: event('activated'),
+      get: async (id) => ({ id }),
+      ungroup: async (ids) => ungrouped.push(...ids),
+      remove: async (ids) => removed.push(...ids),
+    },
+    runtime: { onMessage: event('message'), onStartup: event('startup') },
+    storage: { local: { get: async () => ({ token: '', tokenSource: 'native' }) }, onChanged: event('storage') },
+    action: { setBadgeText: noop, setBadgeBackgroundColor: noop, setTitle: noop, onClicked: event('action') },
+    alarms: { create() {}, onAlarm: event('alarm') },
+  };
+  const context = vm.createContext({ browser, setInterval() {}, crypto: globalThis.crypto });
+  vm.runInContext(
+    readFileSync(new URL('../../firefox-extension/src/background.js', import.meta.url), 'utf8') + '\n globalThis.api = { sessions, commands };',
+    context,
+  );
+  return { ...context.api, injections, listeners, removed, ungrouped };
+}
+
+test('a tab the user keeps at session end gets the native dialogs and window.open back', async () => {
+  const h = addonHarness();
+  const s = h.sessions[0];
+  s.adopt(7);
+  s.adopt(8);
+  for (const fn of h.listeners.activated) fn({ tabId: 7 }); // the user looked at tab 7: it stays
+  h.injections.length = 0;
+  await s.end();
+  assert.deepEqual(h.ungrouped, [7]);
+  assert.deepEqual(h.removed, [8]);
+  const restore = h.injections.find((p) => p.target.tabId === 7 && p.world === 'MAIN' && p.func);
+  assert.ok(restore, 'the kept tab is unhooked in the page world');
+  assert.equal(restore.target.allFrames, true, 'in every frame');
+});
+
+test('page shims restore the native alert, confirm, prompt and window.open', () => {
+  const dataset = { bbmDialog: '{"accept":true}' };
+  const listeners = new Set();
+  const natives = { alert: () => {}, confirm: () => {}, prompt: () => {}, open: () => {} };
+  const win = {
+    ...natives,
+    document: { documentElement: { dataset }, dispatchEvent() {} },
+    location: { href: 'http://127.0.0.1/' },
+    addEventListener: (t, fn) => listeners.add(fn),
+    removeEventListener: (t, fn) => listeners.delete(fn),
+  };
+  win.window = win;
+  const page = vm.createContext(win);
+  for (const f of ['dialogs-main.js', 'popup-main.js'])
+    vm.runInContext(readFileSync(new URL(`../../firefox-extension/src/${f}`, import.meta.url), 'utf8'), page);
+  assert.notEqual(win.confirm, natives.confirm);
+  assert.notEqual(win.open, natives.open);
+  assert.equal(listeners.size, 1);
+  for (const f of win.__bbmUnhooks.reverse()) f();
+  for (const k of Object.keys(natives)) assert.equal(win[k], natives[k], k);
+  assert.equal(listeners.size, 0, 'the click hook is gone');
+  assert.equal(dataset.bbmDialog, undefined, 'the policy is gone from the page');
+});
+
+test('a new pairing token ends the paired sessions: their tabs never pass to the next pairing', async () => {
+  const h = addonHarness();
+  const s = h.sessions[0];
+  s.ws = { readyState: 1, close() {} };
+  s.ready = true;
+  s.adopt(7);
+  for (const fn of h.listeners.storage) fn({ token: { newValue: 'x' } });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(s.tabs.size, 0, 'the old session has no tabs');
+  assert.deepEqual(h.removed, [7], 'its tab the user never looked at is closed');
+  assert.equal(s.ready, false);
+});
+
+test('BiDi click holds the modifier keys down around the click and releases them after', async (t) => {
+  const { c, actions } = await fixture(t);
+  const r = await c.act([{ click: 'e1', modifiers: ['Shift', 'Meta'] }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  const seq = actions().flatMap((a) => a.actions.map((src) => src.actions.map((x) => `${src.type}:${x.type}${x.value ? `:${x.value}` : ''}`)).flat());
+  const down = seq.indexOf('key:keyDown:\uE008'),
+    click = seq.indexOf('pointer:pointerDown'),
+    up = seq.indexOf('key:keyUp:\uE008');
+  assert.ok(down >= 0 && down < click && click < up, seq.join(' '));
+  assert.ok(seq.includes('key:keyDown:\uE03D') && seq.includes('key:keyUp:\uE03D'), 'Meta too');
+});
+
+test('an unknown click modifier is refused before any input', async (t) => {
+  const { c, actions } = await fixture(t);
+  const r = await c.act([{ click: 'e1', modifiers: ['Hyper'] }], { snapshot: 'none' });
+  assert.equal(r.ok, false);
+  assert.match(r.text, /unknown modifier "Hyper"/);
+  assert.equal(actions().length, 0);
+});
+
+test('BiDi type with an empty text empties the field instead of sending no keys', async (t) => {
+  const { c, calls } = await fixture(t);
+  const r = await c.act([{ type: 'e1', text: '' }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  assert.ok(calls.some((x) => x.fn === 'setValue' && x.args[1] === ''));
 });

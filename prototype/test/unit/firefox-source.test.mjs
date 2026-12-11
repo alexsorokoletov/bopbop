@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startController } from '../../src/firefox/source.ts';
+import { FirefoxLink } from '../../src/firefox/relay.ts';
 
 const fakeBidi = (sent) => ({
   closed: false,
@@ -117,4 +118,20 @@ test('FirefoxSource attach: a failed reconnect is retried on the next pairing', 
   assert.ok(back.bidi, 'BiDi reconnects once Firefox listens again');
   assert.ok(!back.bidi.closed);
   assert.deepEqual(backends, [true, false, true], 'each new controller reports its backend');
+});
+
+test('a link being closed is unusable at once: no command goes out and the source pairs again', async () => {
+  const { EventEmitter } = await import('node:events');
+  const ws = Object.assign(new EventEmitter(), {
+    sent: [],
+    send(d) {
+      this.sent.push(d);
+    },
+    close() {},
+  }); // the close event comes later
+  const link = new FirefoxLink(ws, 'firefox test');
+  link.close();
+  assert.equal(link.closed, true, 'closing counts as closed');
+  await assert.rejects(link.send('tabs.list'), /connection closed/);
+  assert.equal(ws.sent.length, 0);
 });

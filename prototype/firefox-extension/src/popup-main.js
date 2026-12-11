@@ -12,14 +12,17 @@
     }
     return open.call(this, url, target, features);
   };
-  addEventListener(
-    'click',
-    (e) => {
-      const a = e.target.closest?.('a[target=_blank][href]');
-      if (!a || e.isTrusted) return; // a trusted click opens it natively
-      e.preventDefault();
-      ask(a.href);
-    },
-    true,
-  );
+  const onClick = (e) => {
+    const a = e.target.closest?.('a[target=_blank][href]');
+    if (!a || e.isTrusted) return; // a trusted click opens it natively
+    e.preventDefault();
+    ask(a.href);
+  };
+  addEventListener('click', onClick, true);
+  // the page gets its own window.open back when the agent hands the tab back to the user (background.js Session.end)
+  (window.__bbmUnhooks ??= []).push(() => {
+    window.open = open;
+    removeEventListener('click', onClick, true);
+    delete window.__bbmPopupHook;
+  });
 })();
