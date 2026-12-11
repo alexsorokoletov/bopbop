@@ -12,7 +12,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { launchChromium, connectCDP } from './cdp/browser.ts';
-import { Controller, makeDeny, isDetached } from './controller.ts';
+import { makeDeny, isDetached } from './controller.ts';
+import type { BrowserController } from './browser-controller.ts';
 import { listenRelay, listenRelayAuto, SLOTS, DEFAULT_PORT, type RelayServer } from './relay.ts';
 import { GROUP_COLORS } from './label.ts';
 import { setupNativePairing } from './native-host.ts';
@@ -170,7 +171,7 @@ export const FIREFOX_OMITTED_TOOLS = ['fetch', 'perf', 'emulate', 'eval', 'conso
 export const FIREFOX_BIDI_OMITTED_TOOLS = ['fetch', 'perf'];
 
 export function buildServer(
-  getController: () => Controller | Promise<Controller>,
+  getController: () => BrowserController | Promise<BrowserController>,
   { overlay, firefox = false, bidi = false }: { overlay?: Overlay; firefox?: boolean; bidi?: boolean } = {},
 ) {
   // The first line names the browser. Extension-only Firefox has no emulate tool (it also hides the overlay).
@@ -203,17 +204,17 @@ export function buildServer(
   const text = (s: string): CallToolResult => ({ content: [{ type: 'text', text: s }] });
   const fail = (m: string): CallToolResult => ({ content: [{ type: 'text', text: `error: ${m}` }], isError: true });
   // A notice (e.g. "the browser connection dropped and is back") goes in front of the next result, once.
-  const withNotice = (c: Controller, r: CallToolResult): CallToolResult => {
+  const withNotice = (c: BrowserController, r: CallToolResult): CallToolResult => {
     const n = c.takeNotice();
     return n ? { ...r, content: [{ type: 'text', text: n }, ...r.content] } : r;
   };
   const wrap =
     <A extends { tab?: string }>(
-      fn: (c: Controller, args: A) => Promise<CallToolResult>,
+      fn: (c: BrowserController, args: A) => Promise<CallToolResult>,
       { retry = true }: { retry?: boolean | ((args: A) => boolean) } = {},
     ) =>
     async (args: A): Promise<CallToolResult> => {
-      let c: Controller;
+      let c: BrowserController;
       try {
         c = await outsideCall(getController);
         checkCall('the first browser action'); // the browser connected only after the deadline
@@ -239,7 +240,7 @@ export function buildServer(
         // The debugger session was dropped (another extension's frame): re-attach and retry once.
         if (retry && isDetached(e)) {
           try {
-            await c.reattach(await c.tab(args?.tab));
+            await c.reattachTab(args?.tab);
             return await fn(c, args);
           } catch (e2: any) {
             return { content: [{ type: 'text', text: `error: ${e2.message}` }], isError: true };
@@ -627,7 +628,7 @@ async function mainFirefox(choice: BrowserChoice) {
     throw error;
   }
   // BiDi adds eval, console, network and emulate to the core extension tools.
-  const server = buildServer(() => source.get() as unknown as Promise<Controller>, { overlay, firefox: true, bidi: launched || attached });
+  const server = buildServer(() => source.get(), { overlay, firefox: true, bidi: launched || attached });
   // the tool list follows the controller: an add-on without BiDi falls back, a lost attach session may come back
   source.onBackend = (bidi) => server.setFirefoxBidi(bidi);
   await server.connect(new StdioServerTransport());
