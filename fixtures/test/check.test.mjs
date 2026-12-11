@@ -49,6 +49,8 @@ const CASES = [
     () => submit('drag-reorder', { order: ['Deploy', 'Write spec', 'Monitor', 'Retrospective', 'Review PR'] })],
   ['rich-text', () => submit('rich-text', { html: '<p>Ship it on <b>Friday</b></p>', text: 'Ship it on Friday\n' }),
     () => submit('rich-text', { html: '<p><b>Ship it on Friday</b></p>', text: 'Ship it on Friday' })],
+  ['trusted-only', () => submit('trusted-only', { clicked: true, text: 'trusted input' }),
+    () => submit('trusted-only', { clicked: true, text: '' })],
 ];
 
 test('every task in tasks.json has a check and a test case', () => {

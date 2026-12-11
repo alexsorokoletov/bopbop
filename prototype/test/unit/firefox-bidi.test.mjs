@@ -1,8 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once, EventEmitter } from 'node:events';
-import childProcess from 'node:child_process';
-import { syncBuiltinESMExports } from 'node:module';
 import { PassThrough } from 'node:stream';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -389,16 +387,11 @@ test('Firefox launch: parses the announced random BiDi port', () => {
 test('Firefox launch: missing add-on fails with BBM_FF_XPI guidance before starting Firefox', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'bbm-launch-missing-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const spawnMock = t.mock.method(childProcess, 'spawn', () => {
+  const spawnMock = t.mock.fn(() => {
     throw new Error('Firefox must not be spawned without an add-on');
   });
-  syncBuiltinESMExports();
-  t.after(() => {
-    spawnMock.mock.restore();
-    syncBuiltinESMExports();
-  });
   const logs = [];
-  await assert.rejects(startFirefox({ dir, dist: join(dir, 'missing-dist'), xpi: '', log: (line) => logs.push(line) }), (error) => {
+  await assert.rejects(startFirefox({ dir, dist: join(dir, 'missing-dist'), xpi: '', spawn: spawnMock, log: (line) => logs.push(line) }), (error) => {
     assert.match(error.message, /add-on.*BBM_FF_XPI/);
     assert.equal(error.message.split('\n').length, 1);
     return true;
@@ -434,18 +427,13 @@ for (const archive of [false, true]) {
         return true;
       },
     });
-    const spawnMock = t.mock.method(childProcess, 'spawn', (command, args, options) => {
+    const spawnMock = t.mock.fn((command, args, options) => {
       spawned = { command, args, options };
       queueMicrotask(() => {
         ff.stderr.write('WebDriver BiDi listening on ws://127.');
         ff.stderr.write('0.0.1:49123\n');
       });
       return ff;
-    });
-    syncBuiltinESMExports();
-    t.after(() => {
-      spawnMock.mock.restore();
-      syncBuiltinESMExports();
     });
     const sent = [];
     const closeListeners = new Set();
@@ -484,6 +472,7 @@ for (const archive of [false, true]) {
       {
         dir,
         firefox: '/fake/firefox',
+        spawn: spawnMock,
         headless: true,
         dist: join(dir, 'dist'),
         xpi: archive ? join(dir, 'signed.xpi') : '',
@@ -554,14 +543,9 @@ for (const trigger of ['BiDi close', 'BiDi close with graceful exit', 'close()',
       ff.signalCode = signals.at(-1);
       ff.emit('exit', null, ff.signalCode);
     };
-    const spawnMock = t.mock.method(childProcess, 'spawn', () => {
+    const spawnMock = t.mock.fn(() => {
       queueMicrotask(() => ff.stderr.write('WebDriver BiDi listening on ws://127.0.0.1:49123\n'));
       return ff;
-    });
-    syncBuiltinESMExports();
-    t.after(() => {
-      spawnMock.mock.restore();
-      syncBuiltinESMExports();
     });
     const bidi = {
       closed: false,
@@ -581,7 +565,7 @@ for (const trigger of ['BiDi close', 'BiDi close with graceful exit', 'close()',
     };
     t.mock.method(FirefoxBidi, 'connect', async () => bidi);
     const beforeExit = new Set(process.listeners('exit'));
-    const browser = await startFirefox({ dir, xpi: join(dir, 'fake.xpi'), firefox: '/fake/firefox', log() {} });
+    const browser = await startFirefox({ dir, xpi: join(dir, 'fake.xpi'), firefox: '/fake/firefox', spawn: spawnMock, log() {} });
     t.after(async () => {
       exit();
       await browser.close();

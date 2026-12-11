@@ -65,6 +65,8 @@ export interface FirefoxLaunchOptions {
   systemAccess?: boolean;
   /** Tests only (smoke --attach): Firefox outlives the setup BiDi session, like a user's Firefox with the flag. */
   detach?: boolean;
+  /** Tests only: starts the Firefox process (default: child_process.spawn). */
+  spawn?: typeof spawn;
 }
 
 /** Read complete lines: Firefox can split the endpoint across pipe chunks. */
@@ -133,6 +135,7 @@ export async function startFirefox({
   signal,
   systemAccess = false,
   detach = false,
+  spawn: spawnProcess = spawn,
   token,
 }: FirefoxLaunchOptions & { token?: string } = {}) {
   signal?.throwIfAborted();
@@ -205,7 +208,7 @@ export async function startFirefox({
         .join('\n') + '\n',
     );
     log(`throwaway profile ${profile}`);
-    ff = spawn(firefox, ['--profile', profile, '--no-remote', '--remote-debugging-port=0', ...(headless ? ['--headless'] : []), 'about:blank'], {
+    ff = spawnProcess(firefox, ['--profile', profile, '--no-remote', '--remote-debugging-port=0', ...(headless ? ['--headless'] : []), 'about:blank'], {
       stdio: ['ignore', 'pipe', 'pipe'],
       // never inherit system access from the parent environment; MOZ_HEADLESS because a Firefox that restarts
       // itself (update, profile migration) drops --headless but keeps the environment
