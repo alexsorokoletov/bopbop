@@ -1010,6 +1010,39 @@
     });
   }
 
+  // The same quiet test with the caller's clock: Firefox runs page timers in a background tab at most once a
+  // second, so the Firefox server polls quietState instead of waiting on settle. quietMs -1 = not tracking.
+  // Firefox: the page's pending short timers count as busy too (timers-main.js, MAIN world; read through the
+  // content-script Xray). Chrome has no such counter: none needed, its quiet wait runs with focus emulation.
+  const pageTimers = () => {
+    try {
+      return /** @type {any} */ (globalThis).wrappedJSObject?.__bbmTimers || null;
+    } catch {
+      return null;
+    }
+  };
+  let quietMo = null;
+  let quietLast = 0;
+  function quietStart() {
+    quietMo?.disconnect();
+    pageTimers()?.mark();
+    quietLast = performance.now();
+    quietMo = new MutationObserver((ms) => {
+      if (!ms.every(ownMutation)) quietLast = performance.now();
+    });
+    quietMo.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+    return true;
+  }
+  function quietState({ stop = false } = {}) {
+    const timers = stop ? 0 : Number(pageTimers()?.pending()) || 0;
+    const r = { quietMs: quietMo ? Math.round(performance.now() - quietLast) : -1, busy: !stop && (timers > 0 || busy()), timers };
+    if (stop) {
+      quietMo?.disconnect();
+      quietMo = null;
+    }
+    return r;
+  }
+
   function scrollables() {
     const out = [];
     const walk = (n) => {
@@ -1023,9 +1056,7 @@
     return out;
   }
 
-  // Scroll a container (or the page) by a fraction of its height.
-  /** @param {{ ref?: string | null, dy?: number, to?: string }} [opts] */
-  function scroll({ ref, dy = 0.8, to } = {}) {
+  function scrollTarget(ref) {
     let s = ref ? el(ref) : null;
     if (!s) {
       // App layouts scroll a container (<main>) while the page is only a few px taller than the window:
@@ -1038,8 +1069,26 @@
         s = list[0] || null;
       }
     }
-    const target = s || document.scrollingElement;
-    const h = s ? s.clientHeight : innerHeight;
+    return { target: s || document.scrollingElement, h: s ? s.clientHeight : innerHeight, container: s };
+  }
+
+  // Read-only wheel geometry/state for trusted input. Keep the same container choice as synthetic scroll.
+  function scrollState(ref) {
+    const { target, h, container } = scrollTarget(ref);
+    const b = container?.getBoundingClientRect();
+    return {
+      x: b ? (Math.max(0, b.left) + Math.min(innerWidth, b.right)) / 2 : innerWidth / 2,
+      y: b ? (Math.max(0, b.top) + Math.min(innerHeight, b.bottom)) / 2 : innerHeight / 2,
+      h,
+      top: target.scrollTop,
+      height: target.scrollHeight,
+    };
+  }
+
+  // Scroll a container (or the page) by a fraction of its height.
+  /** @param {{ ref?: string | null, dy?: number, to?: string }} [opts] */
+  function scroll({ ref, dy = 0.8, to } = {}) {
+    const { target, h } = scrollTarget(ref);
     const before = target.scrollTop;
     if (to === 'top') target.scrollTop = 0;
     else if (to === 'bottom') target.scrollTop = target.scrollHeight;
@@ -1066,22 +1115,41 @@
   // (an app's <main>, not only the page), so "found" means the agent can see and act on it.
   /** @param {{ ref?: string | null, text?: string, dy?: number, max?: number }} [opts] */
   async function scrollUntil({ ref, text: t, dy = 0.8, max = 400 } = {}) {
-    const reveal = (steps) => {
-      const { el: hit } = findText(t);
-      if (!hit) return null;
-      hit.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-      return { found: true, steps };
-    };
     for (let i = 0; i <= max; i++) {
-      if (hasText(t)) {
-        const r = reveal(i);
-        if (r) return r;
-      }
-      const r = scroll({ ref, dy });
+      const r = scrollStep({ ref, text: t, dy });
+      if (r.found) return { found: true, steps: i };
       await frame();
       if (r.atEnd && r.moved === 0) break;
     }
-    return reveal(max) || { found: false, steps: max };
+    return reveal(t) ? { found: true, steps: max } : { found: false, steps: max };
+  }
+  /** @param {string} t */
+  function reveal(t) {
+    const { el: hit } = findText(t);
+    if (!hit) return false;
+    hit.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    return true;
+  }
+  // One step of scrollUntil: reveal the text if it exists, else scroll. Firefox drives the loop from the server:
+  // a background tab runs page timers and animation frames about once a second, so a page-side loop is too slow.
+  // batch > 1 scrolls again in the same call only while the page re-renders synchronously on the scroll event (a
+  // virtual list with a scroll handler). rendered=false tells the caller to give a page that renders later (timer,
+  // animation frame, IntersectionObserver) its turn before the next step. batch=0 only checks.
+  /** @param {{ ref?: string | null, text?: string, dy?: number, batch?: number }} [opts] */
+  function scrollStep({ ref, text: t, dy = 0.8, batch = 1 } = {}) {
+    let r = { moved: 0, atEnd: false };
+    for (let k = 0; k < batch; k++) {
+      if (hasText(t) && reveal(t)) return { found: true, steps: k, moved: r.moved, atEnd: false, rendered: true };
+      const mo = new MutationObserver(() => {});
+      mo.observe(document, { childList: true, subtree: true, characterData: true });
+      r = scroll({ ref, dy });
+      const rendered = mo.takeRecords().length > 0;
+      mo.disconnect();
+      if (!rendered || (r.atEnd && r.moved === 0)) return { found: false, steps: k + 1, moved: r.moved, atEnd: r.atEnd, rendered };
+    }
+    // the last scroll may have rendered the text
+    if (hasText(t) && reveal(t)) return { found: true, steps: batch, moved: r.moved, atEnd: false, rendered: true };
+    return { found: false, steps: batch, moved: r.moved, atEnd: r.atEnd, rendered: true };
   }
 
   // ---- set-of-marks overlay for screenshots ----
@@ -1604,6 +1672,7 @@
     optionRef,
     comboState,
     scrollUntil,
+    scrollStep,
     locate,
     snapshot,
     resolve,
@@ -1615,7 +1684,10 @@
     text,
     waitFor,
     settle,
+    quietStart,
+    quietState,
     scroll,
+    scrollState,
     marks,
     rect,
     armHit,

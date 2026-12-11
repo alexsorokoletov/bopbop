@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trusted input - Acme Portal</title><link rel="stylesheet" href="/shared/style.css"><script src="/shared/bench.js"></script></head>
+<body><header class="bar"><strong>Acme Portal</strong><span>Trusted input</span></header>
+<main class="wrap">
+  <h1>Trusted input</h1>
+  <div class="card">
+    <p>Enter a message, then click Verify input. Only trusted input and click events count.</p>
+    <label for="message">Message</label><input id="message" type="text" autocomplete="off">
+    <p><button id="verify">Verify input</button></p>
+    <p id="out" role="status"></p>
+  </div>
+</main>
+<script>
+  const state = { clicked: false, text: '' };
+  document.getElementById('message').addEventListener('input', (e) => {
+    if (!e.isTrusted) return;
+    state.text = e.target.value;
+  });
+  document.getElementById('verify').addEventListener('click', async (e) => {
+    if (!e.isTrusted) return;
+    state.clicked = true;
+    await bench.submit('trusted-only', { ...state });
+    document.getElementById('out').textContent = 'Trusted input recorded: ' + state.text;
+  });
+</script></body></html>

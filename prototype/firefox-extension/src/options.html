@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>bopbop</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <header>
+      <img src="icons/icon-48.png" alt="" width="40" height="40" />
+      <h1>bopbop</h1>
+      <span id="build"></span>
+    </header>
+    <p class="preview">Firefox support is a preview. It needs the bopbop MCP server with Firefox mode (<code>BBM_BROWSER=firefox</code>) on this computer.</p>
+    <section>
+      <h2>Status</h2>
+      <p id="status">Checking…</p>
+      <p id="access" hidden>bopbop needs access to websites to read and use the pages your agent opens. <button id="grant">Allow access to websites</button></p>
+    </section>
+    <section>
+      <h2>Pairing</h2>
+      <p>
+        Pairing is automatic after the bopbop server has run once on this computer. If it does not pair, paste the token from
+        <code>~/.config/bopbop/relay-token</code> (or <code>BBM_RELAY_TOKEN</code>). The token stays in this browser; only HMAC proofs go to the server.
+      </p>
+      <label for="token">Token</label>
+      <input id="token" type="password" autocomplete="off" spellcheck="false" />
+      <button id="save">Save</button> <span id="msg" role="status"></span>
+    </section>
+    <section>
+      <h2>Privacy</h2>
+      <p>
+        bopbop talks only to the bopbop server on your own computer (127.0.0.1). It sends the content of the tabs your agent opens to that server, which gives
+        it to the AI agent you run. Nothing goes to the bopbop developers. Your other tabs are not read.
+      </p>
+    </section>
+    <script src="options.js"></script>
+  </body>
+</html>

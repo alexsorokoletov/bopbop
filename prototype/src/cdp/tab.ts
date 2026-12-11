@@ -1,6 +1,8 @@
 // One controlled tab over CDP: frames (incl. cross-origin OOPIFs), isolated-world agent,
 // trusted input, dialogs, console + network buffers, settle-after-action.
 
+import type { NetworkEntry } from '../network.ts';
+import { NORM } from '../eval.ts';
 import { callExpired, outsideCall } from '../call.ts';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -33,28 +35,8 @@ export interface ConsoleEntry {
   src?: string;
   ts?: number;
 }
-export interface NetEntry {
-  id: string;
-  method: string;
-  url: string;
-  type?: string;
-  ts: number;
-  wall?: number;
-  postData?: string;
+export interface NetEntry extends NetworkEntry {
   session: CDPSession;
-  status: number | null;
-  statusText?: string;
-  mime?: string;
-  timing?: Record<string, number>;
-  protocol?: string;
-  remote?: string;
-  reqHeaders?: Record<string, string>;
-  resHeaders?: Record<string, string>;
-  size?: number;
-  end?: number;
-  failed?: string;
-  started?: number;
-  body?: { body: string; base64Encoded: boolean }; // kept when the debugger was released while idle
 }
 export interface SnapshotOpts {
   mode?: string;
@@ -1372,20 +1354,6 @@ export class Tab {
     return fmtEval(res);
   }
 }
-
-// In-page helper: Headers/Map/URLSearchParams -> object, Set -> array, DOM node -> HTML excerpt,
-// Response -> a hint to read its body, other class instances that JSON shows as {} -> [ClassName].
-// A cross-origin Window throws on any property read: it shows as [Window].
-const NORM = `const norm = (v) => { try { return norm1(v); } catch { return '[Window]'; } };
-const norm1 = (v) => {
-  if (!v || typeof v !== 'object' || Array.isArray(v) || Object.getPrototypeOf(v) === Object.prototype) return v;
-  if (typeof Node !== 'undefined' && v instanceof Node) return (v.outerHTML || v.textContent || '').slice(0, 2000);
-  if (typeof Response !== 'undefined' && v instanceof Response) return '[Response ' + v.status + ' ' + v.url + '] read the body in the same eval: (await r.json()) or (await r.text())';
-  let json; try { json = JSON.stringify(v); } catch { return '[' + (v.constructor?.name || 'object') + ']'; }
-  if (json !== '{}') return v;
-  if (typeof v[Symbol.iterator] === 'function') { const a = [...v]; return a.every((e) => Array.isArray(e) && e.length === 2) ? Object.fromEntries(a) : a; }
-  return '[' + (v.constructor?.name || 'object') + ']';
-};`;
 
 function fmtEval(res: Json): string {
   if (res.exceptionDetails) throw new Error((res.exceptionDetails.exception?.description || res.exceptionDetails.text).split('\n').slice(0, 3).join('\n'));

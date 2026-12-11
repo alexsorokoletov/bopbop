@@ -1,7 +1,7 @@
 // Browser-agnostic controller: tabs, snapshot formatting + diffs, batched actions, events.
 // Talks to a driver (today: CDPBrowser + Tab). A BiDi driver would expose the same Tab surface.
 
-import { realpathSync, statSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { realpathSync, statSync, readFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { sep, join, basename, extname } from 'node:path';
 import { Tab, type Allow, type Deny, type Snapshot, type SnapshotOpts, type WaitOpts, type ScreenshotOpts } from './cdp/tab.ts';
@@ -12,8 +12,7 @@ import { checkCall, callExpired, callsRunning, outsideCall } from './call.ts';
 import { checkColor, checkLabel, defaultLabel, type GroupColor } from './label.ts';
 import { DEFAULT_PORT, SLOTS } from './relay.ts';
 import { DEVICES, NETWORKS } from './emulation.ts';
-import { showCookies, redact, redactHeader, kb, durMs, phases } from './network.ts';
-import { packageVersion } from './version.ts';
+import { showCookies, redact, kb, formatNetwork, saveHar, type NetworkOptions } from './network.ts';
 import { actionLabel, type Overlay } from './overlay.ts';
 
 /** Origin allowlist matcher; null = allow all. Fails closed on unparsable URLs. */
@@ -179,18 +178,6 @@ function downloadLine(d: Download) {
   return `download started: ${file} (still saving; the next result says where it went)`;
 }
 
-/** Files the agent saves (HAR) go into one folder, by name only: a model cannot pick a path. */
-function outputPath(name: string | undefined, ext: string) {
-  const dir = process.env.BBM_OUTPUT_DIR || join(homedir(), 'Downloads', 'bbm');
-  mkdirSync(dir, { recursive: true });
-  let base =
-    basename(String(name || 'capture'))
-      .replace(/[^\w.-]+/g, '_')
-      .replace(/^\.+/, '') || 'capture';
-  if (!base.endsWith(ext)) base += ext;
-  return join(dir, base);
-}
-
 const DEFAULT_UPLOAD_ROOTS = [join(homedir(), 'Downloads'), join(tmpdir(), 'bbm-uploads')];
 
 const MIME: Record<string, string> = {
@@ -215,7 +202,7 @@ const MIME: Record<string, string> = {
 };
 const IN_PAGE_MAX_BYTES = 50 * 1024 * 1024;
 /** File bytes for an upload sent into the page (checked paths only). */
-function fileBytes(paths: string[]) {
+export function fileBytes(paths: string[]) {
   const total = paths.reduce((n, p) => n + statSync(p).size, 0);
   if (total > IN_PAGE_MAX_BYTES) throw new Error(`upload: ${Math.round(total / 1e6)} MB is more than 50 MB, the limit in extension mode`);
   return paths.map((p) => ({
@@ -1187,79 +1174,11 @@ export class Controller {
     return out.join('\n') || '(no console messages)';
   }
 
-  async network(
-    opts: TabArg & {
-      cookies?: boolean;
-      har?: string;
-      id?: string;
-      maxChars?: number;
-      all?: boolean;
-      type?: string;
-      pattern?: string;
-      failed?: boolean;
-      method?: string;
-      status?: string | number;
-      limit?: number;
-    } = {},
-  ) {
+  async network(opts: NetworkOptions = {}) {
     const tab = await this.tab(opts.tab);
     if (opts.cookies) return this.#cookies(tab);
-    if (opts.har) return this.#har(tab, opts.har);
-    if (opts.id) {
-      const e = tab.network.get(opts.id);
-      if (!e) return `no request ${opts.id}`;
-      let body = '';
-      try {
-        const r = e.body ?? (await e.session.send('Network.getResponseBody', { requestId: e.id }));
-        body = r.base64Encoded ? `(binary ${r.body.length} b64 chars)` : r.body.slice(0, opts.maxChars || 4000);
-      } catch (err: any) {
-        body = `(body unavailable: ${err.message})`;
-      }
-      const ph = phases(e.timing);
-      const hdrs = (h: Record<string, string> | undefined) =>
-        Object.entries(h || {})
-          .map(([k, v]) => `  ${k}: ${redactHeader(k, v)}`)
-          .join('\n');
-      return [
-        `${e.method} ${e.url}`,
-        `status ${e.status ?? e.failed ?? '…'} ${e.statusText || ''} ${e.mime || ''} ${e.protocol || ''}`.trim(),
-        `time ${durMs(e) ?? '…'}ms, size ${kb(e.size) || '?'}${ph ? `\ntiming: dns ${ph.dns}ms, connect ${ph.connect}ms, tls ${ph.tls}ms, send ${ph.send}ms, wait ${ph.wait}ms` : ''}`,
-        `request headers:\n${hdrs(e.reqHeaders)}`,
-        e.postData ? `request body: ${e.postData}` : null,
-        `response headers:\n${hdrs(e.resHeaders)}`,
-        `response body:\n${body}`,
-      ]
-        .filter(Boolean)
-        .join('\n');
-    }
-    let list = [...tab.network.values()];
-    if (!opts.all && !opts.type) list = list.filter((e) => !['Image', 'Font', 'Stylesheet', 'Media'].includes(e.type ?? ''));
-    if (opts.pattern) {
-      const re = new RegExp(opts.pattern, 'i');
-      list = list.filter((e) => re.test(e.url));
-    }
-    if (opts.failed) list = list.filter((e) => e.failed || (e.status && e.status >= 400));
-    if (opts.method) {
-      const m = opts.method.toUpperCase();
-      list = list.filter((e) => e.method === m);
-    }
-    if (opts.status) list = list.filter((e) => String(e.status ?? '').startsWith(String(opts.status).replace(/x+$/i, '')));
-    if (opts.type) {
-      const t = opts.type.toLowerCase();
-      list = list.filter((e) => (e.type || '').toLowerCase() === t);
-    }
-    return (
-      (list
-        .slice(-(opts.limit || 40))
-        .map((e) => {
-          const ms = durMs(e);
-          return `${e.id} ${e.method} ${e.status ?? (e.failed || '…')} ${e.type || ''} ${ms != null ? ms + 'ms' : '…'} ${kb(e.size)} ${e.url.slice(0, 150)}`.replace(
-            / +/g,
-            ' ',
-          );
-        })
-        .join('\n') || '(no requests)') + idleGapNote(tab)
-    );
+    if (opts.har) return saveHar(tab.network, opts.har);
+    return formatNetwork(tab.network, opts, (e) => e.session.send('Network.getResponseBody', { requestId: e.id }), idleGapNote(tab));
   }
 
   async #cookies(tab: Tab) {
@@ -1281,49 +1200,6 @@ export class Controller {
         )
         .join('\n') + (showCookies() ? '' : '\n(values shortened; the server setting BBM_SHOW_COOKIES=1 shows them)')
     );
-  }
-
-  async #har(tab: Tab, file: string) {
-    const entries = [...tab.network.values()]
-      .filter((e) => e.status != null || e.failed)
-      .map((e) => {
-        const ph: Partial<NonNullable<ReturnType<typeof phases>>> = phases(e.timing) || {};
-        const hdr = (h: Record<string, string> | undefined) =>
-          Object.entries(h || {}).map(([name, value]) => ({ name, value: String(redactHeader(name, value)) }));
-        const time = durMs(e) ?? 0;
-        const receive = Math.max(0, time - (ph.dns || 0) - (ph.connect || 0) - (ph.send || 0) - (ph.wait || 0));
-        return {
-          startedDateTime: new Date((e.wall || Date.now() / 1000) * 1000).toISOString(),
-          time,
-          request: {
-            method: e.method,
-            url: e.url,
-            httpVersion: e.protocol || 'HTTP/1.1',
-            headers: hdr(e.reqHeaders),
-            queryString: [],
-            cookies: [],
-            headersSize: -1,
-            bodySize: e.postData ? e.postData.length : 0,
-            ...(e.postData ? { postData: { mimeType: '', text: e.postData } } : {}),
-          },
-          response: {
-            status: e.status || 0,
-            statusText: e.statusText || e.failed || '',
-            httpVersion: e.protocol || 'HTTP/1.1',
-            headers: hdr(e.resHeaders),
-            cookies: [],
-            content: { size: e.size || 0, mimeType: e.mime || '' },
-            redirectURL: '',
-            headersSize: -1,
-            bodySize: e.size ?? -1,
-          },
-          cache: {},
-          timings: { blocked: -1, dns: ph.dns ?? -1, connect: ph.connect ?? -1, ssl: ph.tls ?? -1, send: ph.send ?? 0, wait: ph.wait ?? 0, receive },
-        };
-      });
-    const out = outputPath(file, '.har');
-    writeFileSync(out, JSON.stringify({ log: { version: '1.2', creator: { name: 'bopbop', version: packageVersion() }, entries } }, null, 1));
-    return `saved ${entries.length} requests to ${out}`;
   }
 
   /** Web Vitals (rated), long tasks, slowest and largest resources, and Chrome's heap/DOM/layout counters. */

@@ -10,6 +10,19 @@ export const SERVERS = {
     async open(call, url) { return [await call('navigate', { url })]; },
     snapshot: (call) => call('snapshot', {}),
   },
+  // bopbop in Firefox mode: headless Firefox + the built add-on, paired; see firefox-extension/scripts/mcp-proxy.mjs
+  'ours-firefox': {
+    command: process.execPath, args: [fileURLToPath(new URL('../prototype/firefox-extension/scripts/mcp-proxy.mjs', import.meta.url))],
+    async open(call, url) { return [await call('navigate', { url })]; },
+    snapshot: (call) => call('snapshot', {}),
+  },
+  // bopbop in Firefox BiDi mode: the server launches headless Firefox (throwaway profile), installs dist/ and pairs
+  'ours-firefox-bidi': {
+    command: process.execPath, args: [OURS],
+    env: { BBM_BROWSER: 'firefox', BBM_FIREFOX_LAUNCH: '1', BBM_HEADLESS: '1', BBM_NATIVE_HOST: '0' },
+    async open(call, url) { return [await call('navigate', { url })]; },
+    snapshot: (call) => call('snapshot', {}),
+  },
   'chrome-devtools-mcp': {
     command: 'npx', args: ['-y', 'chrome-devtools-mcp@1.11.0', '--headless', '--isolated', '--viewport', '1280x800'],
     async open(call, url) { return [await call('navigate_page', { pageId: 1, type: 'url', url }), await call('take_snapshot', { pageId: 1 })]; },

@@ -11,6 +11,7 @@ export const TASKS = JSON.parse(readFileSync(path.join(HERE, 'tasks.json'), 'utf
 
 export const EXPECTED = {
   'login-form': { username: 'bench_user', password: 'S3cure!pass#42' },
+  'trusted-only': { clicked: true, text: 'trusted input' },
   'long-form': {
     firstName: 'Ada', lastName: 'Lovelace', email: 'ada.lovelace@example.com', phone: '+44 20 7946 0958',
     birthDate: '1815-12-10', startTime: '09:30', street: "12 St James's Square", city: 'London', postalCode: 'SW1Y 4JH',
@@ -50,6 +51,7 @@ const parseNum = (s) => Number(String(s ?? '').replace(/[$,\s]/g, ''));
 
 const CHECKS = {
   'login-form': (d) => diff(d, EXPECTED['login-form']).map((m) => m.replace(/"S3cure[^"]*"/, '"<password>"')),
+  'trusted-only': (d) => diff(d, EXPECTED['trusted-only']),
   'long-form': (d) => diff(d, EXPECTED['long-form']),
   'iframe-same-origin': (d) => diff(d, EXPECTED['iframe-same-origin']),
   'iframe-cross-origin': (d) => {
