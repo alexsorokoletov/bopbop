@@ -458,6 +458,13 @@ test('a relay without Target.detachFromTarget: the tab stays attached and usable
     const { text } = await c.act([{ type: user, text: 'old' }]);
     assert.doesNotMatch(text, /✗|stale|unknown ref/, text);
     assert.equal(tab.gaps.length, gaps, 'no idle period recorded');
+    // the next document's script world is used at once (nothing waits for a release that never happened)
+    await c.navigate(`${srv.base}/login-form/?oldrelay-next`);
+    const t0 = Date.now();
+    const next = refOf(await c.snapshot({}), /textbox "Username"/);
+    const { text: after } = await c.act([{ type: next, text: 'next' }], { snapshot: 'none' });
+    assert.doesNotMatch(after, /✗/, after);
+    assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
   } finally {
     browser.detach = detach;
     c.idleDetachMs = IDLE;

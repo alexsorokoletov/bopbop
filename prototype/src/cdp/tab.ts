@@ -244,7 +244,10 @@ export class Tab {
     // sessions gone (and the frames dropped)
     const prefixes = [...this.frames].filter(([, f]) => f.session !== this.root).map(([id, f]) => [id, f.prefix] as const);
     // detach before any other change: when the relay cannot (an older extension), the tab stays as it was
-    await this.browser.detach(this.targetId);
+    await this.browser.detach(this.targetId).catch((e) => {
+      this.#worlds.clear(); // nothing to check: the worlds were never let go
+      throw e;
+    });
     for (const [id, prefix] of prefixes) this.#savedPrefix.set(id, prefix);
     this.#forgetSessions();
     this.inflight.clear(); // their ends will not be reported
@@ -477,6 +480,7 @@ export class Tab {
       }
       // a new document: the frames of the old one are gone (Chrome does not always report each one detached)
       this.#dropDescendants(frame.id);
+      this.#worlds.delete(frame.id); // and its world is a new one: nothing to check
       const f = this.#frame(frame.id, s);
       f.url = frame.url;
       if (!frame.parentId) {
@@ -667,13 +671,7 @@ export class Tab {
       const errorPage = node.frame.unreachableUrl || String(node.frame.url).startsWith('chrome-error:');
       if (!errorPage) {
         try {
-          const { executionContextId } = await isolatedWorld(s, node.frame.id);
-          const lost = await this.#checkWorld(s, node.frame.id, executionContextId);
-          await s.send('Runtime.evaluate', { expression: this.agentSrc, contextId: executionContextId });
-          if (lost) {
-            await s.send('Runtime.evaluate', { expression: `globalThis.__bbm.reset(${lost})`, contextId: executionContextId });
-            this.#lostWorld();
-          }
+          const executionContextId = await this.#installAgent(s, node.frame.id);
           f.ctx = f.ctx || executionContextId;
           for (const w of this.ctxWaiters.splice(0)) w();
         } catch {
@@ -683,6 +681,19 @@ export class Tab {
       for (const c of node.childFrames || []) await visit(c, node.frame.id);
     };
     await visit(frameTree, isRoot ? null : undefined);
+  }
+
+  /** The frame's script world with the agent in it. After a re-attach, a world that came back empty (an older
+   *  Chrome) gets the agent with its old refs marked reset. */
+  async #installAgent(s: CDPSession, frameId: string): Promise<number> {
+    const { executionContextId } = await isolatedWorld(s, frameId);
+    const lost = await this.#checkWorld(s, frameId, executionContextId);
+    await s.send('Runtime.evaluate', { expression: this.agentSrc, contextId: executionContextId });
+    if (lost) {
+      await s.send('Runtime.evaluate', { expression: `globalThis.__bbm.reset(${lost})`, contextId: executionContextId });
+      this.#lostWorld();
+    }
+    return executionContextId;
   }
 
   #lostWorld() {
@@ -816,10 +827,8 @@ export class Tab {
       if (!f) throw new Error('frame is gone');
       if (f.ctx) return f;
       if (Date.now() - t0 > timeout) {
-        // last resort: create the world now
-        const { executionContextId } = await isolatedWorld(f.session, fid);
-        await f.session.send('Runtime.evaluate', { expression: this.agentSrc, contextId: executionContextId });
-        f.ctx = executionContextId;
+        // last resort: create the world now (with the same check for a world an older Chrome gave back empty)
+        f.ctx = await this.#installAgent(f.session, fid);
         return f;
       }
       await new Promise<void>((r) => {
