@@ -632,3 +632,17 @@ for (const trigger of ['BiDi close', 'BiDi close with graceful exit', 'close()',
     assert.equal(process.listeners('exit').filter((fn) => !beforeExit.has(fn)).length, 0);
   });
 }
+
+test('BiDi: a call past its deadline sends no input or page code; releasing input and reading still go out', async (t) => {
+  const { runCall } = await import('../../src/call.ts');
+  const { bidi, requests } = await fakeServer(t, ({ reply }) => reply({}));
+  await runCall({ expired: true }, async () => {
+    await assert.rejects(bidi.send('input.performActions', { context: 'c', actions: [] }), /stopped before .*input\.performActions.*passed its deadline/);
+    await assert.rejects(bidi.send('script.evaluate', { target: { context: 'c' }, expression: '1', awaitPromise: false }), /passed its deadline/);
+    await assert.rejects(bidi.send('browsingContext.navigate', { context: 'c', url: 'about:blank' }), /passed its deadline/);
+    await bidi.send('input.releaseActions', { context: 'c' });
+    await bidi.send('browsingContext.getTree', {});
+  });
+  const after = requests.filter((r) => r.method !== 'session.new' && r.method !== 'session.subscribe').map((r) => r.method);
+  assert.deepEqual(after, ['input.releaseActions', 'browsingContext.getTree']);
+});

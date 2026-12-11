@@ -121,6 +121,7 @@ export class FirefoxTab implements OverlayTab {
     this.#prefixes = new Map([['', 0]]);
     this.#prefixOf = new Map([[0, '']]);
     this.#parentOf = new Map();
+    this.lastKeyFrame = null; // the old document's frames are gone: keys go to the new document
   }
 
   ov(msg: Record<string, unknown>, install = false) {

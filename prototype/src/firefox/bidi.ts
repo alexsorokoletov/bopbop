@@ -1,5 +1,6 @@
 // WebDriver BiDi transport. The extension remains responsible for tabs and pairing.
 import { WebSocket } from 'ws';
+import { checkBidiCommand } from './deadline.ts';
 
 export interface BidiContext {
   context: string;
@@ -184,6 +185,11 @@ export class FirefoxBidi {
 
   send<M extends keyof BidiCommands>(method: M, params: BidiCommands[M]['params'], timeoutMs = 30000): Promise<BidiCommands[M]['result']> {
     if (this.#closed || this.#ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error('Firefox BiDi connection closed'));
+    try {
+      checkBidiCommand(method);
+    } catch (e) {
+      return Promise.reject(e);
+    }
     const id = ++this.#id;
     return new Promise((resolve, reject) => {
       const fail = (error: Error) => {

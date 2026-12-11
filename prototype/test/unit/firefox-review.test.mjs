@@ -322,3 +322,73 @@ test('a synthetic double click sends the second click as a double click', async 
   assert.deepEqual(clicks[0], ['e1']);
   assert.deepEqual(clicks[1], ['e1', {}, 2]);
 });
+
+test('a call past its deadline sends no page-changing command over the add-on link; reads and cleanup still go out', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { FirefoxLink } = await import('../../src/firefox/relay.ts');
+  const ws = Object.assign(new EventEmitter(), {
+    sent: [],
+    send(d) {
+      this.sent.push(JSON.parse(d));
+    },
+    close() {},
+  });
+  const link = new FirefoxLink(ws, 'firefox test');
+  await runCall({ expired: true }, async () => {
+    await assert.rejects(
+      link.send('call', { tabId: 7, frameId: 0, ns: '__bbmSynth', fn: 'click', args: ['e1'] }),
+      /stopped before .*click.*passed its deadline/,
+    );
+    await assert.rejects(link.send('navigate', { tabId: 7, url: 'about:blank' }), /stopped before .*navigate.*passed its deadline/);
+    await assert.rejects(link.send('tabs.create', { url: 'about:blank' }), /passed its deadline/);
+    void link.send('call', { tabId: 7, frameId: 0, ns: '__bbmSynth', fn: 'takeDialogLog', args: [] }).catch(() => {});
+    void link.send('unmark', { tabId: 7 }).catch(() => {});
+    void link.send('ov', { tabId: 7, msg: { state: 'idle' } }).catch(() => {});
+  });
+  assert.deepEqual(
+    ws.sent.map((m) => m.params.fn ?? m.method),
+    ['takeDialogLog', 'unmark', 'ov'],
+    'only the cleanup went out',
+  );
+});
+
+test('a click whose element lookup ends after the deadline sends no click', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { FirefoxLink } = await import('../../src/firefox/relay.ts');
+  const state = { expired: false };
+  const ws = Object.assign(new EventEmitter(), {
+    sent: [],
+    send(d) {
+      const m = JSON.parse(d);
+      this.sent.push(m);
+      let result = null;
+      if (m.method === 'tabs.create') result = { tabId: 7, url: 'about:blank', title: '' };
+      if (m.method === 'call' && m.params.fn === 'locate') {
+        state.expired = true; // the lookup answers after the deadline
+        result = { ref: 'e1' };
+      }
+      setImmediate(() => this.emit('message', JSON.stringify({ id: m.id, result })));
+    },
+    close() {},
+  });
+  const c = new FirefoxController(new FirefoxLink(ws, 'firefox test'));
+  await c.newTab();
+  const r = await runCall(state, () => c.act([{ click: 'css=button' }], { snapshot: 'none' }));
+  assert.equal(r.ok, false);
+  assert.match(r.text, /passed its deadline/);
+  assert.ok(ws.sent.some((m) => m.params?.fn === 'locate'));
+  assert.equal(ws.sent.filter((m) => m.params?.fn === 'click' || m.params?.fn === 'clickXY').length, 0, 'no click reached the page');
+});
+
+test('after a navigation a press without ref goes to the main frame, not the old iframe', async () => {
+  const { c, link } = await controller();
+  const tab = await c.tab();
+  const prefix = tab.prefixFor(5); // an iframe of the old document
+  await c.act([{ click: `${prefix}e2` }], { snapshot: 'none' });
+  await c.act([{ navigate: 'http://127.0.0.1:1/next' }], { snapshot: 'none' });
+  link.calls.length = 0;
+  await c.act([{ press: 'Enter' }], { snapshot: 'none' });
+  const presses = link.calls.filter((x) => x.fn === 'press');
+  assert.equal(presses.length, 1);
+  assert.equal(presses[0].frameId, 0);
+});

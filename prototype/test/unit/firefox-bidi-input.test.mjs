@@ -733,3 +733,55 @@ test('synthetic click with detail 2 emits the second click and a dblclick', () =
   assert.ok(events.includes('mousedown:2') && events.includes('mouseup:2') && events.includes('click:2'), events.join());
   assert.equal(events.at(-1), 'dblclick:2');
 });
+
+test('extension: a new tab whose page loads while it joins the group does not wait for the load timeout', async () => {
+  const listeners = { completed: new Set(), error: new Set() };
+  const event = () => ({ addListener() {}, removeListener() {} });
+  const noop = async () => {};
+  const fire = (d) => {
+    for (const fn of listeners.completed) fn(d);
+  };
+  const browser = {
+    webNavigation: {
+      onCommitted: event(),
+      onCompleted: { addListener: (fn) => listeners.completed.add(fn), removeListener: (fn) => listeners.completed.delete(fn) },
+      onErrorOccurred: { addListener: (fn) => listeners.error.add(fn), removeListener: (fn) => listeners.error.delete(fn) },
+    },
+    scripting: { executeScript: noop },
+    tabs: {
+      onCreated: event(),
+      onRemoved: event(),
+      onActivated: event(),
+      async create({ url }) {
+        return { id: 9, url, windowId: 1, status: 'loading' };
+      },
+      async get(id) {
+        return { id, url: 'http://127.0.0.1:1/fast', title: 'Fast', windowId: 1, status: 'complete' };
+      },
+      async group() {
+        fire({ tabId: 9, frameId: 0, url: 'http://127.0.0.1:1/fast' }); // the cached page finishes while the tab is grouped
+        return 3;
+      },
+    },
+    tabGroups: { update: noop },
+    runtime: { onMessage: event(), onStartup: event() },
+    storage: { local: { get: async () => ({ token: '', tokenSource: 'native' }) }, onChanged: event() },
+    action: { setBadgeText: noop, setBadgeBackgroundColor: noop, setTitle: noop, onClicked: event() },
+    alarms: { create() {}, onAlarm: event() },
+  };
+  const context = vm.createContext({ browser, setInterval() {}, setTimeout, clearTimeout, crypto: globalThis.crypto });
+  vm.runInContext(
+    readFileSync(new URL('../../firefox-extension/src/background.js', import.meta.url), 'utf8') + '\n globalThis.api = { sessions, commands };',
+    context,
+  );
+  const { sessions, commands } = context.api;
+  const t0 = Date.now();
+  const info = await Promise.race([
+    commands['tabs.create'](sessions[0], { url: 'http://127.0.0.1:1/fast' }),
+    new Promise((r) => setTimeout(() => r('stalled'), 2000)),
+  ]);
+  assert.notEqual(info, 'stalled', 'the tab open waited for the load timeout');
+  assert.equal(info.tabId, 9);
+  assert.ok(Date.now() - t0 < 2000);
+  assert.equal(listeners.completed.size, 0, 'no listener is left behind');
+});

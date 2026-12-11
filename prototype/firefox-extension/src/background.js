@@ -232,8 +232,12 @@ browser.webNavigation.onCommitted.addListener((d) => {
   if (!s.bidi) browser.scripting.executeScript({ target, files: ['popup-iso.js'], injectImmediately: true }).catch(() => {});
 });
 
-function waitLoad(tabId, timeout = 15000) {
+// tab: a tab id, or a promise of one: the wait then starts before the tab exists, so a fast (cached) page cannot
+// finish unseen. ignoreBlank: a new tab's first about:blank does not count as the page.
+function waitLoad(tab, timeout = 15000, { ignoreBlank = false } = {}) {
   return new Promise((res) => {
+    let tabId = null;
+    const seen = new Set();
     const done = () => {
       browser.webNavigation.onCompleted.removeListener(on);
       browser.webNavigation.onErrorOccurred.removeListener(on);
@@ -241,11 +245,17 @@ function waitLoad(tabId, timeout = 15000) {
       res();
     };
     const on = (d) => {
-      if (d.tabId === tabId && d.frameId === 0) done();
+      if (d.frameId !== 0 || (ignoreBlank && d.url === 'about:blank')) return;
+      if (tabId === null) seen.add(d.tabId);
+      else if (d.tabId === tabId) done();
     };
     const t = setTimeout(done, timeout);
     browser.webNavigation.onCompleted.addListener(on);
     browser.webNavigation.onErrorOccurred.addListener(on);
+    void Promise.resolve(tab).then((id) => {
+      tabId = id;
+      if (id < 0 || seen.has(id)) done();
+    });
   });
 }
 
@@ -308,10 +318,17 @@ const commands = {
   },
   async 'tabs.create'(s, { url = 'about:blank', active = false }) {
     // a new agent tab goes into the session's group; it does not take the user's focus unless asked
-    const t = await browser.tabs.create({ url, active });
+    let created;
+    const loaded = url === 'about:blank' ? null : waitLoad(new Promise((r) => (created = r)), 15000, { ignoreBlank: true });
+    let t;
+    try {
+      t = await browser.tabs.create({ url, active });
+    } finally {
+      created?.(t ? t.id : -1);
+    }
     s.adopt(t.id);
     await s.addToGroup(t.id);
-    if (url !== 'about:blank') await waitLoad(t.id);
+    await loaded;
     return tabInfo(await browser.tabs.get(t.id));
   },
   async 'tabs.close'(s, { tabId }) {

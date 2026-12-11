@@ -7,6 +7,7 @@
 import { WebSocketServer, type WebSocket } from 'ws';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { relayToken } from '../relay.ts';
+import { checkRelayCommand } from './deadline.ts';
 
 const FIREFOX_PORT = 9433;
 const FIREFOX_SLOTS = 30;
@@ -64,6 +65,11 @@ export class FirefoxLink {
 
   send(method: string, params: Json = {}, timeoutMs = 30000): Promise<Json> {
     if (this.closed) return Promise.reject(new Error('Firefox connection closed'));
+    try {
+      checkRelayCommand(method, params);
+    } catch (e) {
+      return Promise.reject(e);
+    }
     const id = ++this.#id;
     return new Promise((res, rej) => {
       const timer = setTimeout(() => {
