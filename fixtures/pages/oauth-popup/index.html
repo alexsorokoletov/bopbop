@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign up - Acme Video</title><link rel="stylesheet" href="/shared/style.css"></head>
+<body><header class="bar"><strong>Acme Video</strong><span>Sign up</span></header>
+<main class="wrap">
+  <h1>Sign up</h1>
+  <div class="card">
+    <p><button id="sso" class="btn" type="button">Continue with Acme ID</button></p>
+    <p id="status" class="muted">Not signed in.</p>
+  </div>
+</main>
+<script>
+  // Like "Continue with Google": the account chooser opens in a small pop-up window on another origin.
+  // That origin sends Cross-Origin-Opener-Policy, so the pop-up cannot reach this page through window.opener;
+  // its callback page (this origin) reports back over BroadcastChannel and closes the pop-up.
+  const ch = new BroadcastChannel('acme-sso');
+  ch.onmessage = (e) => {
+    if (e.data?.type === 'signed-in') document.getElementById('status').textContent = 'Signed in as ' + e.data.name + '.';
+  };
+  document.getElementById('sso').onclick = () => {
+    const back = encodeURIComponent(location.origin + '/oauth-popup/callback.html');
+    window.open('__ALT_ORIGIN__/oauth-popup/chooser.html?back=' + back, 'acme-id', 'popup,width=480,height=640');
+  };
+</script></body></html>

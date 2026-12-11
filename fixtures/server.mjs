@@ -176,6 +176,8 @@ async function serveStatic(req, res, pathname, origins) {
     'content-type': MIME[ext] || 'application/octet-stream',
     // A no-store document cannot use the back-forward cache with a debugger.
     ...(pathname === '/history/' ? { 'cache-control': 'max-age=0' } : {}),
+    // As an identity provider's sign-in page: the pop-up gets its own browsing context group (no opener).
+    ...(pathname === '/oauth-popup/chooser.html' ? { 'cross-origin-opener-policy': 'same-origin' } : {}),
   });
 }
 

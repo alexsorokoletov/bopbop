@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in - Acme ID</title><link rel="stylesheet" href="/shared/style.css"></head>
+<body><main class="wrap">
+  <h1>Choose an account</h1>
+  <p class="muted">to continue to Acme Video</p>
+  <ul class="task-list">
+    <li><button class="btn" type="button" data-name="Pat Example">Pat Example (pat@example.test)</button></li>
+    <li><button class="btn" type="button" data-name="Sam Example">Sam Example (sam@example.test)</button></li>
+  </ul>
+</main>
+<script>
+  const back = new URLSearchParams(location.search).get('back');
+  for (const b of document.querySelectorAll('button[data-name]'))
+    b.onclick = () => (location.href = back + '?name=' + encodeURIComponent(b.dataset.name));
+</script></body></html>
