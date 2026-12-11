@@ -37,12 +37,15 @@
     "typecheck": "tsc -p . && tsc -p tsconfig.page.json && tsc -p extension",
     "build:extension": "node scripts/build-extension.ts",
     "pack:extension": "node scripts/build-extension.ts --zip",
-    "lint": "oxlint --type-aware --deny-warnings src scripts extension/src test",
-    "fmt": "oxfmt src scripts extension/src test",
-    "fmt:check": "oxfmt --check src scripts extension/src test",
+    "lint": "oxlint --type-aware --deny-warnings src scripts extension/src firefox-extension test",
+    "fmt": "oxfmt src scripts extension/src firefox-extension test",
+    "fmt:check": "oxfmt --check src scripts extension/src firefox-extension test",
     "coverage": "node --test --test-force-exit --test-timeout=60000 --experimental-test-coverage --test-coverage-include='src/**' 'test/unit/*.test.mjs' 'test/e2e/*.test.mjs'",
-    "build:npm": "rm -rf dist/npm && tsc -p tsconfig.npm.json && mkdir -p dist/npm/page && cp src/page/agent.js src/page/overlay.js dist/npm/page/",
-    "prepublishOnly": "npm run build:npm"
+    "build:npm": "rm -rf dist/npm && tsc -p tsconfig.npm.json && mkdir -p dist/npm/page && cp src/page/agent.js src/page/overlay.js dist/npm/page/ && node firefox-extension/scripts/build.mjs && cp -R firefox-extension/dist dist/npm/firefox-extension",
+    "prepublishOnly": "npm run build:npm",
+    "build:firefox": "node firefox-extension/scripts/build.mjs",
+    "pack:firefox": "node firefox-extension/scripts/build.mjs --zip",
+    "test:firefox": "node firefox-extension/scripts/smoke.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.1",

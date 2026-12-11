@@ -1,0 +1,6 @@
+{
+  "1-overlay-turboai.png": "The agent works in its own \"bopbop:FX\" tab group. While it works you see its pointer, what it does (\"Pointing at 'Blog'\") and a soft glow.",
+  "2-typing-fixture.png": "The agent fills a form with synthetic input. The label says what it does: \"Typing in 'Password'\".",
+  "3-overlay-pbs.png": "Each new tab the agent opens joins its tab group. Your other tabs stay as they are.",
+  "4-pairing-options.png": "The options page: pairing status and the token field. bopbop talks only to the bopbop server on your computer."
+}

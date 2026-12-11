@@ -7,6 +7,13 @@
     "check": "Latest /api/login attempt used exactly bench_user / S3cure!pass#42."
   },
   {
+    "id": "trusted-only",
+    "url": "{BASE}/trusted-only/",
+    "hardCase": "text input and button react only to events with isTrusted=true",
+    "prompt": "Open {BASE}/trusted-only/. Enter \"trusted input\" in Message, then click \"Verify input\".",
+    "check": "Submission clicked=true and text=\"trusted input\", recorded only from trusted events."
+  },
+  {
     "id": "long-form",
     "url": "{BASE}/long-form/",
     "hardCase": "17 fields: text, email, tel, date, time, number, selects, radios, checkboxes (one pre-checked to clear), textarea",

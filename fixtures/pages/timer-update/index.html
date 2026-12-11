@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Timer update</title></head>
+<body>
+  <button id="go">Save</button>
+  <p id="status">Not saved</p>
+  <script>
+    // a polling loop (chained short timers) must not keep the page "busy" for every action
+    (function poll() { setTimeout(poll, 300); })();
+    document.getElementById('go').addEventListener('click', () => {
+      setTimeout(() => { document.getElementById('status').textContent = 'Saved at step 2'; }, 400);
+    });
+  </script>
+</body>
+</html>

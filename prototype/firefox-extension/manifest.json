@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "bopbop",
+  "version": "0.1.4",
+  "description": "Lets your local AI agent (Claude Code, Codex, Cursor) use Firefox in its own tab group, through the bopbop MCP server on your computer. Local only.",
+  "homepage_url": "https://bopbop.dev",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "bopbop@bopbop.dev",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["websiteContent", "browsingActivity"]
+      }
+    }
+  },
+  "permissions": ["scripting", "tabs", "tabGroups", "webNavigation", "storage", "alarms", "nativeMessaging"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "bopbop",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'"
+  }
+}

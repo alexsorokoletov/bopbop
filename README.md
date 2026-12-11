@@ -80,6 +80,8 @@ Then load the Chrome extension ([2-minute guide](prototype/INSTALL.md)) and ask:
 
 > *Use bopbop. Open example.com and tell me the heading.*
 
+**Firefox (preview):** set `BBM_BROWSER=firefox` and install the bopbop add-on. Add `BBM_FIREFOX_LAUNCH=1` for a separate Firefox with trusted input and `eval`, `console`, `network`, `emulate`, or `BBM_FIREFOX_BIDI=<port>` to attach to your own Firefox. See [Firefox mode](docs/firefox-mode.md).
+
 ## Demos
 
 The extension pairs with the server by itself: no token to paste. Each video is 30–40 s.

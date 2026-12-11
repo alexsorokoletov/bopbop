@@ -1,0 +1,545 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, realpathSync, truncateSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import vm from 'node:vm';
+import { FirefoxController } from '../../src/firefox/controller.ts';
+
+// An in-memory BiDi transport: these checks need neither Firefox nor a listening socket.
+async function fixture(t, { synthetic = false, dialogShim = false, draggable = false } = {}) {
+  const sent = [],
+    calls = [],
+    listeners = new Map(),
+    markers = new Map(),
+    linkListeners = new Set();
+  const contexts = [
+    { context: 'other', url: 'https://same.test', children: [] },
+    { context: 'top-7', url: 'https://same.test', children: [{ context: 'child-9', children: [] }] },
+    { context: 'top-8', url: 'https://same.test', children: [] },
+  ];
+  let nextTab = 7,
+    scrollTop = 0;
+  const bidi = {
+    on(event, fn) {
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      listeners.get(event).add(fn);
+      return () => listeners.get(event).delete(fn);
+    },
+    onClose(fn) {
+      return this.on('close', fn);
+    },
+    subscribe(events) {
+      return this.send('session.subscribe', { events });
+    },
+    async send(method, params) {
+      sent.push({ method, params });
+      if (method === 'browsingContext.getTree') return { contexts };
+      if (method === 'script.evaluate') {
+        if (params.resultOwnership === 'root') return { type: 'success', result: { type: 'node', sharedId: 'file-node', handle: 'file-handle' } };
+        if (params.expression.includes('.draggable')) return { type: 'success', result: { type: 'string', value: String(draggable) } };
+        const nonce = markers.get(params.target.context);
+        return { type: 'success', result: { type: 'boolean', value: !!nonce && params.expression.endsWith(JSON.stringify(nonce)) } };
+      }
+      if (method === 'input.performActions' && params.actions[0].type === 'wheel') scrollTop += params.actions[0].actions[0].deltaY;
+      return {};
+    },
+  };
+  const link = {
+    on(fn) {
+      linkListeners.add(fn);
+      return () => linkListeners.delete(fn);
+    },
+    onClose: () => () => {},
+    async send(method, p) {
+      calls.push({ method, ...p });
+      if (method === 'tabs.create') return { tabId: nextTab++ };
+      if (method === 'mark') markers.set(p.frameId === 9 ? 'child-9' : `top-${p.tabId}`, p.nonce);
+      if (method === 'unmark') markers.delete(p.frameId === 9 ? 'child-9' : `top-${p.tabId}`);
+      if (method === 'childFrame') return 9;
+      if (method !== 'call') return null;
+      if (p.fn === 'point') return { x: p.args[0] === 'e2' ? 90 : 10.4, y: 20.6, covered: null };
+      if (p.fn === 'frameBox') return { x: 100, y: 200 };
+      if (p.fn === 'info') return { tag: 'input', type: 'text' };
+      if (p.fn === 'fileInputIn') return p.args[0];
+      if (p.fn === 'scrollState') return { x: 300, y: 200, h: 400, height: 2000, top: scrollTop };
+      if (p.fn === 'scrollStep') {
+        const steps = p.args[0].batch;
+        scrollTop += steps * 320;
+        return { found: scrollTop >= 320, steps, rendered: true };
+      }
+      if (p.fn === 'takeDialogLog') return dialogShim ? [{ type: 'confirm', message: 'Delete?', accept: true }] : [];
+      if (p.fn === 'snapshot') return { lines: [{ d: 0, t: 'frame' }], frames: p.frameId === 0 ? [{ at: 0, ref: 'e9', depth: 0 }] : [] };
+      return null;
+    },
+  };
+  const c = new FirefoxController(link, { bidi: synthetic ? undefined : bidi, dialogShim });
+  t.after(() => c.bidiMap?.close());
+  await c.newTab();
+  const tab = await c.tab();
+  return {
+    c,
+    tab,
+    bidi,
+    link,
+    emitLink: async (message) => {
+      for (const fn of linkListeners) fn(message);
+      await new Promise((r) => setImmediate(r));
+    },
+    sent,
+    calls,
+    contexts,
+    emit: async (event, params) => {
+      for (const fn of listeners.get(event) || []) fn(params);
+      await new Promise((r) => setImmediate(r));
+    },
+    actions: () => sent.filter((r) => r.method === 'input.performActions').map((r) => r.params),
+  };
+}
+
+test('BiDi click uses the mapped tab, with top-viewport iframe coordinates', async (t) => {
+  const { c, tab, calls, actions } = await fixture(t);
+  assert.equal(tab.inputBackend, 'bidi');
+  await tab.snapshot();
+  const r = await c.act([{ click: 'f1e1' }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  assert.deepEqual(actions()[0], {
+    context: 'top-7',
+    actions: [
+      {
+        type: 'pointer',
+        id: 'mouse',
+        parameters: { pointerType: 'mouse' },
+        actions: [
+          { type: 'pointerMove', x: 110, y: 221 },
+          { type: 'pointerDown', button: 0 },
+          { type: 'pointerUp', button: 0 },
+        ],
+      },
+    ],
+  });
+  await c.newTab();
+  await (await c.tab()).click('e1');
+  assert.equal(actions()[1].context, 'top-8');
+  assert.ok(!calls.some((x) => x.ns === '__bbmSynth' && ['click', 'setDialogPolicy'].includes(x.fn)));
+});
+
+test('BiDi type uses Unicode key pairs, preserves clear selection and submit; press releases modifiers in reverse', async (t) => {
+  const { c, calls, actions } = await fixture(t);
+  const r = await c.act(
+    [
+      { type: 'e1', text: 'A😀', submit: true },
+      { type: 'e1', text: 'b', clear: false },
+      { press: 'Control+Shift+ArrowLeft', ref: 'e1' },
+    ],
+    { snapshot: 'none' },
+  );
+  assert.equal(r.ok, true, r.text);
+  const keys = actions()
+    .filter((a) => a.actions[0].type === 'key')
+    .map((a) => a.actions[0].actions);
+  assert.deepEqual(keys[0], [
+    { type: 'keyDown', value: 'A' },
+    { type: 'keyUp', value: 'A' },
+    { type: 'keyDown', value: '😀' },
+    { type: 'keyUp', value: '😀' },
+  ]);
+  assert.deepEqual(keys[1], [
+    { type: 'keyDown', value: '\uE007' },
+    { type: 'keyUp', value: '\uE007' },
+  ]);
+  assert.deepEqual(
+    keys[3].map((a) => a.value),
+    ['\uE009', '\uE008', '\uE012', '\uE012', '\uE008', '\uE009'],
+  );
+  assert.deepEqual(
+    calls
+      .filter((x) => x.fn === 'focus')
+      .slice(0, 2)
+      .map((x) => x.args[1]),
+    [{ clear: true }, { clear: false }],
+  );
+  assert.ok(!calls.some((x) => x.fn === 'insertText'));
+});
+
+test('BiDi hover, drag, click_xy and wheel use actions without synthetic hover or scroll', async (t) => {
+  const { c, calls, actions } = await fixture(t);
+  const r = await c.act([{ hover: 'e1' }, { drag: 'e1', to: 'e2', position: 'after' }, { click_xy: [5.4, 6.7] }, { scroll: 'page', dy: 0.5 }], {
+    snapshot: 'none',
+  });
+  assert.equal(r.ok, true, r.text);
+  const a = actions().map((p) => p.actions[0]);
+  assert.deepEqual(a[0].actions, [{ type: 'pointerMove', x: 10, y: 21 }]);
+  assert.equal(a[1].actions.length, 8);
+  assert.deepEqual(a[1].actions.at(-2), { type: 'pointerMove', x: 90, y: 21, duration: 20 });
+  assert.deepEqual(a[2].actions[0], { type: 'pointerMove', x: 5, y: 7 });
+  assert.deepEqual(a[3], { type: 'wheel', id: 'wheel', actions: [{ type: 'scroll', x: 300, y: 200, deltaX: 0, deltaY: 200, duration: 100 }] });
+  assert.ok(!calls.some((x) => ['hover', 'drag', 'clickXY', 'scroll'].includes(x.fn)));
+  assert.ok(calls.some((x) => x.fn === 'point' && x.args[1].noScroll && x.args[1].position === 'after'));
+  const until = await c.act([{ scroll: 'page', until: 'target' }], { snapshot: 'none' });
+  assert.equal(until.ok, true, until.text);
+  assert.ok(calls.some((x) => x.fn === 'scrollStep' && x.args[0].batch === 10));
+  assert.equal(actions().filter((x) => x.actions[0].type === 'wheel').length, 1, 'until adds no wheel actions');
+});
+
+test('BiDi drag of a native HTML5 draggable uses synthetic DragEvents (Firefox BiDi never drops it)', async (t) => {
+  const { c, calls, actions } = await fixture(t, { draggable: true });
+  const r = await c.act([{ drag: 'e1', to: 'e2', position: 'after' }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  assert.deepEqual(calls.find((x) => x.fn === 'drag')?.args, ['e1', 'e2', 'after']);
+  assert.equal(actions().length, 0);
+  assert.match(r.text, /native HTML5 drag/);
+});
+
+test('BiDi native prompts follow tab policy, survive navigation and route unmapped child frames', async (t) => {
+  const { c, tab, sent, calls, emit: emitEvent } = await fixture(t);
+  assert.ok(sent.some((x) => x.method === 'session.subscribe' && x.params.events.includes('browsingContext.userPromptOpened')));
+  assert.ok(calls.some((x) => x.method === 'input.backend' && x.bidi === true));
+  await c.act([{ dialog: 'accept', text: 'answer' }], { snapshot: 'none' });
+  await emitEvent('browsingContext.navigationStarted', { context: 'top-7' });
+  await emitEvent('browsingContext.userPromptOpened', { context: 'child-9', type: 'prompt', message: 'Name?', defaultValue: 'default' });
+  let answer = sent.filter((x) => x.method === 'browsingContext.handleUserPrompt').at(-1);
+  assert.deepEqual(answer.params, { context: 'child-9', accept: true, userText: 'answer' });
+  assert.ok(tab.events.includes('dialog prompt "Name?" accepted with "answer"'));
+  await c.act([{ dialog: 'dismiss' }], { snapshot: 'none' });
+  await emitEvent('browsingContext.userPromptOpened', { context: 'top-7', type: 'confirm', message: 'Sure?' });
+  answer = sent.filter((x) => x.method === 'browsingContext.handleUserPrompt').at(-1);
+  assert.deepEqual(answer.params, { context: 'top-7', accept: false });
+  await emitEvent('browsingContext.userPromptOpened', { context: 'top-7', type: 'beforeunload', message: 'Leave?' });
+  assert.deepEqual(sent.filter((x) => x.method === 'browsingContext.handleUserPrompt').at(-1).params, { context: 'top-7', accept: true });
+  tab.dialogPolicy = { accept: true };
+  await emitEvent('browsingContext.userPromptOpened', { context: 'top-7', type: 'prompt', message: 'Default?', defaultValue: 'prefilled' });
+  assert.deepEqual(sent.filter((x) => x.method === 'browsingContext.handleUserPrompt').at(-1).params, {
+    context: 'top-7',
+    accept: true,
+    userText: 'prefilled',
+  });
+  const count = sent.filter((x) => x.method === 'browsingContext.handleUserPrompt').length;
+  await emitEvent('browsingContext.userPromptOpened', { context: 'other', type: 'alert', message: 'User tab' });
+  assert.equal(sent.filter((x) => x.method === 'browsingContext.handleUserPrompt').length, count);
+});
+
+test('BiDi upload resolves the frame ref to a sharedId, sends checked paths and cleans up', async (t) => {
+  const { c, tab, sent, calls, bidi } = await fixture(t);
+  const oldRoots = process.env.BBM_UPLOAD_ROOTS;
+  t.after(() => {
+    if (oldRoots === undefined) delete process.env.BBM_UPLOAD_ROOTS;
+    else process.env.BBM_UPLOAD_ROOTS = oldRoots;
+  });
+  const dir = mkdtempSync(join(tmpdir(), 'bbm-bidi-upload-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  process.env.BBM_UPLOAD_ROOTS = dir;
+  const path = join(dir, 'hello.txt');
+  writeFileSync(path, 'hello');
+  await tab.snapshot();
+  const r = await c.act([{ upload: 'f1e1', files: [path] }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  assert.deepEqual(sent.find((x) => x.method === 'input.setFiles').params, {
+    context: 'child-9',
+    element: { sharedId: 'file-node' },
+    files: [realpathSync(path)],
+  });
+  const evaluation = sent.find((x) => x.params?.resultOwnership === 'root');
+  assert.deepEqual(evaluation.params.target, { context: 'child-9', sandbox: 'bopbop-input' });
+  const marks = calls.filter((x) => x.method === 'bidi.element');
+  assert.equal(marks[0].ref, 'f1e1');
+  assert.equal(marks[0].frameId, 9);
+  assert.equal(marks[1].remove, true);
+  assert.equal(marks[1].attribute, marks[0].attribute);
+  assert.ok(sent.some((x) => x.method === 'script.disown' && x.params.handles[0] === 'file-handle'));
+  assert.ok(!calls.some((x) => x.fn === 'putFiles'));
+  const secret = join(dir, '.secret');
+  writeFileSync(secret, 'secret');
+  const denied = await c.act([{ upload: 'e1', files: [secret] }], { snapshot: 'none' });
+  assert.equal(denied.ok, false);
+  assert.match(denied.text, /hidden files/);
+  process.env.BBM_UPLOAD_ROOTS = join(dir, 'elsewhere');
+  const outside = await c.act([{ upload: 'e1', files: [path] }], { snapshot: 'none' });
+  assert.equal(outside.ok, false);
+  assert.match(outside.text, /outside the allowed upload roots/);
+  assert.equal(sent.filter((x) => x.method === 'input.setFiles').length, 1);
+  process.env.BBM_UPLOAD_ROOTS = dir;
+  const original = bidi.send.bind(bidi);
+  t.mock.method(bidi, 'send', async (method, params) => {
+    if (method === 'input.setFiles') throw new Error('upload rejected');
+    return original(method, params);
+  });
+  const failed = await c.act([{ upload: 'e1', files: [path] }], { snapshot: 'none' });
+  assert.equal(failed.ok, true, failed.text);
+  assert.match(failed.text, /input\.setFiles failed: upload rejected; used synthetic upload/);
+  const fallback = calls.find((x) => x.fn === 'putFiles');
+  assert.equal(fallback.frameId, 0);
+  assert.deepEqual(fallback.args, ['e1', [{ name: 'hello.txt', type: 'text/plain', base64: 'aGVsbG8=' }]]);
+  assert.equal(calls.filter((x) => x.method === 'bidi.element').at(-1).remove, true);
+  truncateSync(path, 51 * 1024 * 1024);
+  const oversized = await c.act([{ upload: 'e1', files: [path] }], { snapshot: 'none' });
+  assert.equal(oversized.ok, false);
+  assert.match(oversized.text, /50 MB/);
+  assert.equal(calls.filter((x) => x.fn === 'putFiles').length, 1, 'fallback keeps the synthetic byte limit');
+});
+
+test('without BiDi the input backend and extension dialog policy remain synthetic', async (t) => {
+  const { c, tab, calls, sent } = await fixture(t, { synthetic: true });
+  assert.equal(tab.inputBackend, 'synthetic');
+  const r = await c.act([{ click: 'e1' }, { type: 'e1', text: 'x' }, { hover: 'e1' }, { press: 'Enter' }, { scroll: 'page' }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  for (const fn of ['click', 'insertText', 'hover', 'press', 'setDialogPolicy', 'takeDialogLog'])
+    assert.ok(
+      calls.some((x) => x.fn === fn && x.ns === '__bbmSynth'),
+      fn,
+    );
+  assert.ok(calls.some((x) => x.fn === 'scroll'));
+  assert.equal(sent.length, 0);
+  assert.ok(!calls.some((x) => x.method === 'input.backend'));
+});
+
+test('attached BiDi keeps the extension dialog shim: policy before, dialog log after trusted click and press', async (t) => {
+  const { c, tab, calls, actions } = await fixture(t, { dialogShim: true });
+  assert.equal(tab.inputBackend, 'bidi');
+  assert.ok(calls.some((x) => x.method === 'input.backend' && x.bidi === true && x.dialogShim === true));
+  const r = await c.act([{ dialog: 'dismiss' }, { click: 'e1' }, { press: 'Enter' }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  assert.equal(actions().length, 2); // trusted click and key press
+  const policies = calls.filter((x) => x.fn === 'setDialogPolicy');
+  assert.equal(policies.length, 2);
+  assert.deepEqual(policies[0].args, [{ accept: false, text: undefined }]);
+  assert.equal(calls.filter((x) => x.fn === 'takeDialogLog').length, 2);
+  assert.match(r.text, /dialog confirm "Delete\?" accepted/);
+});
+
+test('attached BiDi: click_xy and eval also apply the dialog policy and read the dialog log', async (t) => {
+  const { c, calls } = await fixture(t, { dialogShim: true });
+  const r = await c.act([{ dialog: 'dismiss' }, { click_xy: [10, 10] }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  assert.deepEqual(
+    calls.filter((x) => x.fn === 'setDialogPolicy').map((x) => x.args),
+    [[{ accept: false, text: undefined }]],
+  );
+  await c.evaluate({ expression: 'confirm("x")', diff: false });
+  assert.equal(calls.filter((x) => x.fn === 'setDialogPolicy').length, 2);
+  assert.equal(calls.filter((x) => x.fn === 'takeDialogLog').length, 2);
+});
+
+test('without BiDi click_xy applies the dialog policy too', async (t) => {
+  const { c, calls } = await fixture(t, { synthetic: true });
+  const r = await c.act([{ click_xy: [10, 10] }], { snapshot: 'none' });
+  assert.equal(r.ok, true, r.text);
+  assert.ok(calls.some((x) => x.fn === 'setDialogPolicy'));
+  assert.ok(calls.some((x) => x.fn === 'takeDialogLog'));
+});
+
+test('launched BiDi sends no dialog-shim calls', async (t) => {
+  const { c, calls } = await fixture(t);
+  assert.ok(calls.some((x) => x.method === 'input.backend' && x.bidi === true && !x.dialogShim));
+  await c.act([{ click: 'e1' }, { press: 'Enter' }, { click_xy: [10, 10] }], { snapshot: 'none' });
+  await c.evaluate({ expression: '1', diff: false });
+  assert.ok(!calls.some((x) => x.fn === 'setDialogPolicy' || x.fn === 'takeDialogLog'));
+});
+
+test('extension skips dialogs-main.js only in launched BiDi sessions, including child documents', async () => {
+  const injections = [],
+    committed = [];
+  const event = () => ({ addListener() {}, removeListener() {} });
+  const noop = async () => {};
+  const browser = {
+    webNavigation: {
+      onCommitted: {
+        addListener(fn) {
+          committed.push(fn);
+        },
+      },
+    },
+    scripting: {
+      async executeScript(p) {
+        injections.push(p);
+      },
+    },
+    tabs: { onCreated: event(), onRemoved: event(), onActivated: event() },
+    runtime: { onMessage: event(), onStartup: event() },
+    storage: {
+      local: {
+        async get() {
+          return { token: '', tokenSource: 'native' };
+        },
+      },
+      onChanged: event(),
+    },
+    action: { setBadgeText: noop, setBadgeBackgroundColor: noop, setTitle: noop, onClicked: event() },
+    alarms: { create() {}, onAlarm: event() },
+  };
+  const context = vm.createContext({ browser, setInterval() {}, crypto: globalThis.crypto });
+  vm.runInContext(
+    readFileSync(new URL('../../firefox-extension/src/background.js', import.meta.url), 'utf8') + '\n globalThis.api = { sessions, commands };',
+    context,
+  );
+  const { sessions, commands } = context.api;
+  sessions[0].adopt(7);
+  sessions[1].adopt(8);
+  commands['input.backend'](sessions[0], { bidi: true });
+  for (const tabId of [7, 8]) for (const frameId of [0, 9]) committed[0]({ tabId, frameId });
+  for (const p of injections.filter((x) => x.world === 'MAIN')) assert.equal(p.files.includes('dialogs-main.js'), p.target.tabId === 8);
+  assert.equal(injections.filter((x) => x.world === 'MAIN').length, 4);
+  // BiDi clicks are trusted and open real popups: the page keeps its own window.open (and the WindowProxy it returns)
+  const hooked = (tabId) => injections.some((p) => p.target.tabId === tabId && (p.files.includes('popup-main.js') || p.files.includes('popup-iso.js')));
+  assert.equal(hooked(7), false, 'BiDi tab: no popup hook');
+  assert.equal(hooked(8), true, 'extension-only tab: synthetic clicks need the popup hook');
+  // attached BiDi (the user's profile): native prompts are not reliable there, so the shim stays
+  injections.length = 0;
+  commands['input.backend'](sessions[0], { bidi: true, dialogShim: true });
+  committed[0]({ tabId: 7, frameId: 0 });
+  assert.ok(injections.find((x) => x.world === 'MAIN').files.includes('dialogs-main.js'));
+  assert.equal(hooked(7), false, 'attached BiDi tab: no popup hook either');
+  commands['input.backend'](sessions[0], { bidi: true });
+  const attributes = new Map(),
+    refs = [];
+  const page = vm.createContext({
+    __bbmSynth: {},
+    __bbm: {
+      el(ref) {
+        refs.push(ref);
+        return { setAttribute: (k, v) => attributes.set(k, v), removeAttribute: (k) => attributes.delete(k) };
+      },
+    },
+  });
+  browser.scripting.executeScript = async (p) => {
+    assert.deepEqual(Array.from(p.target.frameIds), [9]);
+    assert.equal(p.target.tabId, 7);
+    return [{ result: vm.runInContext(`(${p.func.toString()})(...${JSON.stringify(p.args || [])})`, page) }];
+  };
+  const params = { tabId: 7, frameId: 9, ref: 'f1e1', attribute: 'data-bopbop-upload-test' };
+  await commands['bidi.element'](sessions[0], params);
+  assert.equal(attributes.has(params.attribute), true);
+  await commands['bidi.element'](sessions[0], { ...params, remove: true });
+  assert.equal(attributes.size, 0);
+  assert.deepEqual(refs, ['f1e1', 'f1e1']);
+});
+
+test('BiDi popup prompts inherit opener ownership before mapping, then use the popup policy', async (t) => {
+  const { c, tab, sent, emit, emitLink, calls } = await fixture(t);
+  tab.dialogPolicy = { accept: true, text: 'opener answer' };
+  assert.ok(sent.some((x) => x.method === 'session.subscribe' && x.params.events.includes('browsingContext.contextCreated')));
+  const prompt = (context) => emit('browsingContext.userPromptOpened', { context, type: 'prompt', message: 'Popup?' });
+  const answers = () => sent.filter((x) => x.method === 'browsingContext.handleUserPrompt').map((x) => x.params);
+  await emit('browsingContext.contextCreated', { context: 'top-8', parent: null, originalOpener: 'top-7' });
+  await prompt('top-8');
+  assert.deepEqual(answers().at(-1), { context: 'top-8', accept: true, userText: 'opener answer' });
+  await emit('browsingContext.contextCreated', { context: 'popup-child', parent: 'top-8' });
+  await prompt('popup-child');
+  assert.equal(answers().at(-1).context, 'popup-child');
+  await emitLink({ event: 'tabCreated', tab: { tabId: 8, openerTabId: 7 } });
+  assert.ok(
+    calls.some((x) => x.method === 'mark' && x.tabId === 8),
+    'registered popup is mapped eagerly',
+  );
+  const popup = [...c.tabs.values()].find((x) => x.tabId === 8).tab;
+  popup.dialogPolicy = { accept: false };
+  await prompt('top-8');
+  assert.deepEqual(answers().at(-1), { context: 'top-8', accept: false });
+  await prompt('popup-child');
+  assert.deepEqual(answers().at(-1), { context: 'popup-child', accept: false });
+  const count = answers().length;
+  await emit('browsingContext.contextCreated', { context: 'user-popup', originalOpener: 'other', parent: null });
+  await prompt('user-popup');
+  await prompt('unknown');
+  await emit('browsingContext.contextDestroyed', { context: 'top-8' });
+  await prompt('top-8');
+  await prompt('popup-child');
+  assert.equal(answers().length, count, 'unrelated and destroyed contexts are never answered');
+});
+
+test('BiDi popup mapping failures keep opener dialog handling available', async (t) => {
+  const { c, tab, link, sent, emit, emitLink } = await fixture(t);
+  const send = link.send.bind(link);
+  let attempted = false;
+  t.mock.method(link, 'send', async (method, params) => {
+    if (method === 'mark' && params.tabId === 8) {
+      attempted = true;
+      throw new Error('modal blocks mapping');
+    }
+    return send(method, params);
+  });
+  tab.dialogPolicy = { accept: false };
+  await emit('browsingContext.contextCreated', { context: 'top-8', parent: 'top-7' });
+  await emitLink({ event: 'tabCreated', tab: { tabId: 8, openerTabId: 7 } });
+  assert.equal(attempted, true);
+  await emit('browsingContext.userPromptOpened', { context: 'top-8', type: 'confirm', message: 'Blocked?' });
+  assert.deepEqual(sent.filter((x) => x.method === 'browsingContext.handleUserPrompt').at(-1)?.params, { context: 'top-8', accept: false });
+  await c.closeTab('t1');
+  const count = sent.length;
+  await emit('browsingContext.userPromptOpened', { context: 'top-8', type: 'confirm', message: 'Gone?' });
+  assert.ok(!sent.slice(count).some((x) => x.method === 'browsingContext.handleUserPrompt'));
+});
+
+for (const [tag, type, text] of [
+  ['select', 'select-one', 'option'],
+  ['input', 'date', '2026-12-07'],
+  ['input', 'time', '12:30'],
+  ['input', 'datetime-local', '2026-12-07T12:30'],
+  ['input', 'month', '2026-12'],
+  ['input', 'week', '2026-W50'],
+  ['input', 'color', '#123456'],
+  ['input', 'range', '42'],
+]) {
+  test(`BiDi type sets ${type} by value in its frame`, async (t) => {
+    const { c, tab, link, calls, actions } = await fixture(t);
+    const send = link.send.bind(link);
+    t.mock.method(link, 'send', async (method, params) => (method === 'call' && params.fn === 'info' ? { tag, type } : send(method, params)));
+    await tab.snapshot();
+    const result = await c.act([{ type: 'f1e1', text, clear: false }], { snapshot: 'none' });
+    assert.equal(result.ok, true, result.text);
+    assert.deepEqual(
+      calls.filter((x) => x.fn === 'setValue').map((x) => [x.frameId, x.args]),
+      [[9, ['f1e1', text]]],
+    );
+    assert.deepEqual(actions(), []);
+    assert.ok(!calls.some((x) => x.fn === 'focus' || x.fn === 'insertText'));
+  });
+}
+
+test('BiDi points, rectangles and wheel origins compose nested iframe scales', async (t) => {
+  const { tab, link, actions } = await fixture(t);
+  const send = link.send.bind(link);
+  t.mock.method(link, 'send', async (method, p) => {
+    if (method === 'childFrame') return p.frameId === 0 ? 9 : 10;
+    if (method === 'call') {
+      if (p.fn === 'snapshot') return { lines: [{ d: 0, t: 'frame' }], frames: p.frameId === 10 ? [] : [{ at: 0, ref: 'e9', depth: 0 }] };
+      if (p.fn === 'frameBox') return p.frameId === 0 ? { x: 100, y: 200, scaleX: 2, scaleY: 3 } : { x: 20, y: 30, scaleX: 0.5, scaleY: 2 };
+      if (p.fn === 'point') return { x: 10, y: 20, rect: { left: 5, right: 15, top: 10, bottom: 30, width: 10, height: 20 } };
+    }
+    return send(method, p);
+  });
+  await tab.snapshot();
+  assert.deepEqual(await tab.point('f2e1'), {
+    x: 150,
+    y: 410,
+    rect: { left: 145, right: 155, top: 350, bottom: 470, width: 10, height: 120 },
+  });
+  await tab.click('f2e1');
+  assert.deepEqual(actions()[0].actions[0].actions[0], { type: 'pointerMove', x: 150, y: 410 });
+  await tab.wheel(10, null, 0.5);
+  assert.deepEqual(actions()[1].actions[0].actions[0], { type: 'scroll', x: 440, y: 1490, deltaX: 0, deltaY: 200, duration: 100 });
+});
+
+test('Firefox frameBox measures scale and scales border and padding offsets', () => {
+  const context = vm.createContext({
+    __bbm: {
+      el: () => ({
+        clientLeft: 2,
+        clientTop: 3,
+        clientWidth: 100,
+        clientHeight: 80,
+        getBoundingClientRect: () => ({ left: 50, top: 60, width: 208, height: 258 }),
+      }),
+    },
+    getComputedStyle: () => ({
+      paddingLeft: '4px',
+      paddingTop: '5px',
+      borderLeftWidth: '2px',
+      borderRightWidth: '2px',
+      borderTopWidth: '3px',
+      borderBottomWidth: '3px',
+    }),
+  });
+  vm.runInContext(readFileSync(new URL('../../firefox-extension/src/synth.js', import.meta.url), 'utf8'), context);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.__bbmSynth.frameBox('e1'))), { x: 62, y: 84, scaleX: 2, scaleY: 3 });
+});

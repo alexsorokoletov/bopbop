@@ -117,7 +117,8 @@ function parseCodex(lines) {
 function run(cmd, argv, cwd, rawFile) {
   return new Promise((resolve) => {
     const t0 = Date.now();
-    const p = spawn(cmd, argv, { cwd, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    // MCP_TIMEOUT: Claude Code's wait for an MCP server to start; ours-firefox starts and pairs a Firefox first
+    const p = spawn(cmd, argv, { cwd, env: { MCP_TIMEOUT: '60000', ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
     p.stdout.on('data', (d) => { out += d; });
     p.stderr.on('data', (d) => { err += d; if (err.length > 50000) err = err.slice(-20000); });

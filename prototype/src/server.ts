@@ -5,8 +5,9 @@
 // benchmark only, and is not in the user docs.
 
 import { realpathSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
@@ -21,6 +22,10 @@ import { runCall, checkCall, outsideCall } from './call.ts';
 import { ControllerSource } from './session.ts';
 import type { CDPBrowser } from './cdp/browser.ts';
 import { Overlay, agentName, overlayMode } from './overlay.ts';
+import { FirefoxSource } from './firefox/source.ts';
+import { setupFirefoxNativePairing } from './firefox/native-host.ts';
+import { parseBidiPort } from './firefox/attach.ts';
+import { firefoxPolicyError } from './firefox/controller.ts';
 
 const INSTRUCTIONS = `Browser control. Workflow: navigate (returns a snapshot) -> act with refs from the snapshot (batch several steps in one act call) -> read the diff it returns. You rarely need snapshot or wait after act: act already waits and shows the change. Refs look like e12 (main frame) or f2e7 (inside iframe f2) and stay valid while the element exists. Any ref field also accepts "text=Some label" (smallest visible element containing that text), "role=tab[name=Releases]" (role + accessible name) or "css=selector", e.g. to hover a menu without a ref; "a, b" lists alternatives tried in order.
 Snapshot lines: role "name" [ref] states. "| a | b |" = table row. "# x" = heading. Use search= to filter a big page instead of reading all of it. To read data use extract (tables, records as JSON) or read format=markdown (the page's main content), not eval.
@@ -158,10 +163,37 @@ function withDeadline(name: string, cb: (...a: any[]) => Promise<CallToolResult>
   };
 }
 
-export function buildServer(getController: () => Controller | Promise<Controller>, { overlay }: { overlay?: Overlay } = {}) {
-  const server = new McpServer({ name: 'bopbop', version: packageVersion() }, { instructions: INSTRUCTIONS });
+/** Tools the Firefox extension cannot do yet (they need DevTools access). Firefox mode does not list them: an agent
+ * that sees them tries them (a wasted round trip) and pays for their schemas on every turn. */
+export const FIREFOX_OMITTED_TOOLS = ['fetch', 'perf', 'emulate', 'eval', 'console', 'network'];
+/** With a BiDi connection (trusted input, eval, console, network, emulate), only these stay unlisted. */
+export const FIREFOX_BIDI_OMITTED_TOOLS = ['fetch', 'perf'];
+
+export function buildServer(
+  getController: () => Controller | Promise<Controller>,
+  { overlay, firefox = false, bidi = false }: { overlay?: Overlay; firefox?: boolean; bidi?: boolean } = {},
+) {
+  // Extension-only Firefox has no emulate tool (it also hides the overlay).
+  const instructions =
+    firefox && !bidi
+      ? INSTRUCTIONS.split('\n')
+          .filter((l) => !/\bemulate\b/.test(l))
+          .join('\n')
+      : INSTRUCTIONS;
+  const server = new McpServer({ name: 'bopbop', version: packageVersion() }, { instructions });
   const register = server.registerTool.bind(server);
-  server.registerTool = ((name: string, config: any, cb: any) => register(name, config, withDeadline(name, cb, overlay))) as typeof server.registerTool;
+  const omit = new Set(firefox ? FIREFOX_BIDI_OMITTED_TOOLS : []);
+  // Firefox: the BiDi-only tools are registered and shown only while the controller has BiDi (setFirefoxBidi).
+  const bidiOnly = new Map<string, RegisteredTool>();
+  server.registerTool = ((name: string, config: any, cb: any) => {
+    if (omit.has(name)) return undefined;
+    const tool = register(name, config, withDeadline(name, cb, overlay));
+    if (firefox && FIREFOX_OMITTED_TOOLS.includes(name)) {
+      bidiOnly.set(name, tool);
+      if (!bidi) tool.disable();
+    }
+    return tool;
+  }) as typeof server.registerTool;
   // "<Agent> + bopbop is working": the agent's name from initialize.clientInfo
   server.server.oninitialized = () => {
     if (overlay) overlay.client = agentName(server.server.getClientVersion()?.name);
@@ -403,9 +435,18 @@ export function buildServer(getController: () => Controller | Promise<Controller
   server.registerTool(
     'emulate',
     {
-      description:
-        'Responsive mode: viewport size or a device preset (iphone-15, iphone-se, pixel-8, ipad, laptop, desktop), dark mode, reduced motion, network throttling (offline, slow-3g, fast-3g, 4g, none), CPU slowdown. reset=true clears all. window=true resizes the real window instead (agent window only).',
+      description: firefox
+        ? 'Responsive mode: viewport size or a device preset (iphone-15, iphone-se, pixel-8, ipad, laptop, desktop), user agent, locale, timezone, geolocation, network offline/none. reset=true clears all. Firefox cannot emulate touch, dark mode, reduced motion, throttling or CPU slowdown.'
+        : 'Responsive mode: viewport size or a device preset (iphone-15, iphone-se, pixel-8, ipad, laptop, desktop), dark mode, reduced motion, network throttling (offline, slow-3g, fast-3g, 4g, none), CPU slowdown. reset=true clears all. window=true resizes the real window instead (agent window only).',
       inputSchema: {
+        ...(firefox
+          ? {
+              userAgent: z.string().optional(),
+              locale: z.string().optional().describe('BCP 47, e.g. fr-FR'),
+              timezone: z.string().optional().describe('IANA, e.g. Asia/Tokyo'),
+              geolocation: z.object({ latitude: z.number(), longitude: z.number(), accuracy: z.number().optional() }).optional(),
+            }
+          : {}),
         device: z.string().optional(),
         width: z.number().optional(),
         height: z.number().optional(),
@@ -525,10 +566,75 @@ export function buildServer(getController: () => Controller | Promise<Controller
     wrap(async (c, a) => text(await c.network(a))),
   );
 
-  return server;
+  /** Firefox: show the BiDi tools only while BiDi works (a fallback to extension-only hides them, a reconnect shows
+   *  them); the client gets tools/list_changed. */
+  const setFirefoxBidi = (on: boolean) => {
+    for (const tool of bidiOnly.values()) {
+      if (tool.enabled === on) continue;
+      if (on) tool.enable();
+      else tool.disable();
+    }
+  };
+  return Object.assign(server, { setFirefoxBidi });
+}
+
+// BBM_BROWSER=firefox: extension-managed tabs, with optional BiDi input and diagnostics.
+async function mainFirefox() {
+  const log = (m: string) => void process.stderr.write(m + '\n');
+  const launched = process.env.BBM_FIREFOX_LAUNCH === '1';
+  const policy = firefoxPolicyError();
+  if (policy) throw new Error(policy); // never run without the allow/deny rules the user asked for
+  try {
+    if (!launched) setupFirefoxNativePairing(log);
+  } catch (e: any) {
+    log(`[bopbop] Firefox native pairing host not installed (paste the token instead): ${e.message}`);
+  }
+  const overlay = new Overlay(overlayMode(process.env.BBM_OVERLAY));
+  const source = new FirefoxSource({
+    overlay,
+    front: process.env.BBM_FRONT === '1',
+    label: process.env.BBM_LABEL,
+    port: process.env.BBM_RELAY_PORT ? +process.env.BBM_RELAY_PORT : undefined,
+    // A user's already-paired Firefox must not claim the launched browser's relay slot.
+    token: process.env.BBM_RELAY_TOKEN || (launched ? randomBytes(24).toString('hex') : undefined),
+  });
+  let closing = false;
+  const shutdown = () => {
+    if (closing) return;
+    closing = true;
+    setTimeout(() => process.exit(0), 2000).unref();
+    void overlay
+      .clearAll()
+      .then(() => source.close())
+      .catch(() => {})
+      .finally(() => process.exit(0));
+  };
+  process.stdin.on('end', shutdown);
+  process.stdin.on('close', shutdown);
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+  // Attach mode: the user's own Firefox, started with --remote-debugging-port <port>.
+  const attachEnv = process.env.BBM_FIREFOX_BIDI;
+  if (launched && attachEnv) log('[bopbop] BBM_FIREFOX_BIDI is ignored: BBM_FIREFOX_LAUNCH=1 starts its own Firefox');
+  const attachPort = !launched && attachEnv ? parseBidiPort(attachEnv) : undefined;
+  let attached = false;
+  try {
+    await source.relay(); // listen before launch: pairing uses this relay's actual token
+    if (launched) await source.launch();
+    if (attachPort) attached = await source.attach(attachPort, log);
+  } catch (error) {
+    await source.close().catch(() => {});
+    throw error;
+  }
+  // BiDi adds eval, console, network and emulate to the core extension tools.
+  const server = buildServer(() => source.get() as unknown as Promise<Controller>, { overlay, firefox: true, bidi: launched || attached });
+  // the tool list follows the controller: an add-on without BiDi falls back, a lost attach session may come back
+  source.onBackend = (bidi) => server.setFirefoxBidi(bidi);
+  await server.connect(new StdioServerTransport());
 }
 
 async function main() {
+  if ((process.env.BBM_BROWSER || '').toLowerCase() === 'firefox') return mainFirefox();
   const ext = (process.env.BBM_MODE || 'extension') === 'extension';
   if (ext) {
     try {
