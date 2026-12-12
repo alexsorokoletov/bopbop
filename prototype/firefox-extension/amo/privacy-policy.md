@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-05
 
-The bopbop extension connects Firefox to the bopbop server that runs on your own computer. It lets an AI agent that you run (for example Claude Code, Codex or Cursor) use the tabs that the agent opens.
+The bopbop extension connects Firefox to the bopbop server that runs on your own computer. It lets an AI agent that you run (for example Claude Code, Codex or OpenCode) use the tabs that the agent opens.
 
 ## What the extension sends, and where
 

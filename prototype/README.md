@@ -1,6 +1,6 @@
 # bopbop
 
-Give your AI agent (Claude Code, Codex, Cursor, any MCP client) your real Chrome, with your sign-ins. The agent works in its own tab group; your tabs stay yours. It reads pages as small text snapshots, not screenshots: in our benchmark, 72% fewer tokens and 3.5× faster than Claude in Chrome. Everything runs on your computer, no cloud.
+Give your AI agent (Claude Code, Codex, OpenCode, any MCP client) your real Chrome, with your sign-ins. The agent works in its own tab group; your tabs stay yours. It reads pages as small text snapshots, not screenshots: in our benchmark, 72% fewer tokens and 3.5× faster than Claude in Chrome. Everything runs on your computer, no cloud.
 
 ## Install
 
@@ -12,7 +12,7 @@ Give your AI agent (Claude Code, Codex, Cursor, any MCP client) your real Chrome
    codex mcp add bopbop -- npx -y bopbop@latest             # Codex
    ```
 
-   Cursor and other MCP clients: add this to the client's MCP config (for Cursor, `~/.cursor/mcp.json`):
+   Other MCP clients: add this to the client's MCP config:
 
    ```json
    { "mcpServers": { "bopbop": { "command": "npx", "args": ["-y", "bopbop@latest"] } } }
