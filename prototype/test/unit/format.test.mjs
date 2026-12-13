@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { diffLines } from '../../src/format.ts';
-import { filterWithAncestors } from '../../src/controller.ts';
+import { filterWithAncestors } from '../../src/snapshot-format.ts';
 import { parseKey } from '../../src/cdp/keys.ts';
 
 test('diffLines: no change', () => {
