@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-02
 
-The bopbop relay extension connects Chrome to a bopbop server that runs on your own computer. It lets an AI agent that you run (for example Claude Code, Codex or Cursor) control the tabs that the agent opens.
+The bopbop relay extension connects Chrome to a bopbop server that runs on your own computer. It lets an AI agent that you run (for example Claude Code, Codex or OpenCode) control the tabs that the agent opens.
 
 ## What the extension sends, and where
 
