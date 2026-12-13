@@ -4,10 +4,15 @@ import { basename, join } from 'node:path';
 import { packageVersion } from './version.ts';
 
 // Network formatting: cookie redaction, sizes, durations and DevTools-style timing phases.
-// Cookie and credential header values are often login sessions or keys: shown as a prefix + length unless BBM_SHOW_COOKIES=1 (a server
+// Cookie and credential header values are often login sessions or keys: shown as a prefix + length (length only up to 6 characters) unless BBM_SHOW_COOKIES=1 (a server
 // setting on purpose, so a page cannot talk the model into revealing them). Applies to the details view and HAR files.
 export const showCookies = () => process.env.BBM_SHOW_COOKIES === '1';
-export const redact = (v: string) => (showCookies() || v.length <= 6 ? v : `${v.slice(0, 4)}…(${v.length} chars)`);
+export const redact = (v: string) => {
+  if (showCookies() || v.length === 0) return v;
+  // A four-character prefix can show most or all of a short value.
+  const prefix = v.length <= 6 ? '' : v.slice(0, 4);
+  return `${prefix}…(${v.length} chars)`;
+};
 // Headers that carry credentials (tokens, keys) are shortened like cookie values.
 const CREDENTIAL_HEADER =
   /^(authorization|proxy-authorization|x-api-key|api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-amz-security-token)$|token|secret|api[-_]?key|password/i;
