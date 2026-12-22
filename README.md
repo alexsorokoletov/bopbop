@@ -12,7 +12,7 @@
   <a href="prototype/README.md">Docs</a>
 </p>
 
-<p align="center"><a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a></p>
+<p align="center"><a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a> <a href="https://glama.ai/mcp/servers/alexsorokoletov/bopbop"><img src="https://glama.ai/mcp/servers/alexsorokoletov/bopbop/badges/score.svg" alt="bopbop MCP server on Glama"></a></p>
 
 ---
 
