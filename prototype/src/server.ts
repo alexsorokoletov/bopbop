@@ -133,7 +133,7 @@ function withDeadline(name: string, cb: (...a: any[]) => Promise<CallToolResult>
     let timer: ReturnType<typeof setTimeout> | undefined;
     const recovery =
       name === 'screenshot' && !firefox
-        ? 'the browser may not be drawing the page. The window may be hidden, minimized, or on a locked screen. Show the window, or use snapshot, extract or read to get the page text.'
+        ? 'the browser may not be drawing the page. The window may be hidden, minimized, or on a locked screen. Show the window, or use snapshot, extract or read to get the page text. If those also time out, navigate reload or open a new tab.'
         : 'the page or the browser may be stuck. Run tabs list, then navigate reload or open a new tab.';
     const deadline = new Promise<CallToolResult>((resolve) => {
       timer = setTimeout(

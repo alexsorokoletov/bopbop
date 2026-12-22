@@ -44,7 +44,7 @@ for (const firefox of [false, true]) {
       result.content[0].text,
       firefox
         ? 'error: no answer from the browser in 0.1 s (screenshot): the page or the browser may be stuck. Run tabs list, then navigate reload or open a new tab.'
-        : 'error: no answer from the browser in 0.1 s (screenshot): the browser may not be drawing the page. The window may be hidden, minimized, or on a locked screen. Show the window, or use snapshot, extract or read to get the page text.',
+        : 'error: no answer from the browser in 0.1 s (screenshot): the browser may not be drawing the page. The window may be hidden, minimized, or on a locked screen. Show the window, or use snapshot, extract or read to get the page text. If those also time out, navigate reload or open a new tab.',
     );
   });
 }
