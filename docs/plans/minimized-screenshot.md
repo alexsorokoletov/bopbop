@@ -30,3 +30,5 @@ No change to tool names, parameters, or descriptions. Tool-definition delta: 0 t
 ## Risks
 
 The window can change state between the check and capture. The check does not prevent that race. A background tab or a window on a different virtual desktop must not count as minimized. Test each case.
+
+On KDE Plasma with Wayland, the compositor can minimize the window, for example from the taskbar or with a keyboard shortcut. It does not tell Chromium. `chrome.windows.get()` then gives `normal`, so the check does not refuse the screenshot. The capture waits until the deadline as before.
