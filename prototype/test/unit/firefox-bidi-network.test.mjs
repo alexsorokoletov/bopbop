@@ -371,6 +371,44 @@ test('BiDi network: HAR shape, failed/pending requests, redaction and safe outpu
   assert.equal(readFileSync(join(dir, 'chrome.har'), 'utf8'), contents);
 });
 
+for (const reveal of [false, true]) {
+  test(`BiDi network: details and HAR ${reveal ? 'reveal' : 'mask'} short credential values`, async (t) => {
+    const { c, request, start, complete } = await fixture(t);
+    const dir = mkdtempSync(join(tmpdir(), 'bbm-bidi-redaction-'));
+    const previous = { BBM_OUTPUT_DIR: process.env.BBM_OUTPUT_DIR, BBM_SHOW_COOKIES: process.env.BBM_SHOW_COOKIES };
+    process.env.BBM_OUTPUT_DIR = dir;
+    if (reveal) process.env.BBM_SHOW_COOKIES = '1';
+    else delete process.env.BBM_SHOW_COOKIES;
+    t.after(() => {
+      for (const [name, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    const a = request('a', 'top-7', {
+      headers: [header('x-api-key', 'A9Z3P2'), header('x-auth-token', 'long-value'), header('x-csrf-token', '')],
+    });
+    start(a);
+    complete(a, { headers: [header('set-cookie', 'session=Q; HttpOnly')] });
+    const expected = [
+      { name: 'x-api-key', value: reveal ? 'A9Z3P2' : '…(6 chars)' },
+      { name: 'x-auth-token', value: reveal ? 'long-value' : 'long…(10 chars)' },
+      { name: 'x-csrf-token', value: '' },
+      { name: 'set-cookie', value: reveal ? 'session=Q; HttpOnly' : 'session=…(1 chars); HttpOnly' },
+    ];
+    const details = (await c.network({ id: 'a' })).split('\n').filter((line) => line.startsWith('  '));
+
+    await c.network({ har: 'redaction' });
+    const [entry] = JSON.parse(readFileSync(join(dir, 'redaction.har'), 'utf8')).log.entries;
+    assert.deepEqual(
+      { details, har: [...entry.request.headers, ...entry.response.headers] },
+      { details: expected.map(({ name, value }) => `  ${name}: ${value}`), har: expected },
+    );
+  });
+}
+
 test('BiDi network: MCP uses the implemented tool and Chrome body-only maxChars limit', async (t) => {
   const { c, request, start, complete } = await fixture(t);
   const a = request('a');
