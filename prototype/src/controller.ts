@@ -968,8 +968,7 @@ export class Controller {
     }
     if (st.upload !== undefined) {
       const paths = checkUploadPaths(([] as string[]).concat(st.files || []));
-      // Extension mode: a real install has no file-URL access, so the debugger cannot read local files.
-      return await tab.upload(st.upload, paths, this.browser.mode === 'extension' ? { inPage: fileBytes(paths) } : {});
+      return await tab.upload(st.upload, paths, this.browser.localFiles ? {} : { inPage: fileBytes(paths) });
     }
     if (st.drag !== undefined) {
       if (st.to === undefined) throw new Error('drag needs to');

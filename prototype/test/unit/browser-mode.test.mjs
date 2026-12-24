@@ -136,3 +136,10 @@ test('the command line: --help prints the usage; a bad flag or setting exits 2 b
   assert.equal(other.status, 2);
   assert.match(other.stderr, /BBM_FIREFOX_LAUNCH is for Firefox: set BBM_BROWSER=firefox/);
 });
+
+test('android takes its own settings and refuses those of the desktop browsers', () => {
+  const choice = resolveBrowser({ BBM_BROWSER: 'android', BBM_ANDROID_SERIAL: 'R1', BBM_ADB: '/opt/adb' });
+  assert.deepEqual(choice.android, { adb: '/opt/adb', serial: 'R1' });
+  assert.throws(() => resolveBrowser({ BBM_BROWSER: 'android', BBM_CDP_URL: 'http://127.0.0.1:9222' }), /BBM_CDP_URL is not for Android/);
+  assert.throws(() => resolveBrowser({ BBM_BROWSER: 'android', BBM_MODE: 'launch' }), /BBM_MODE is not for Android/);
+});

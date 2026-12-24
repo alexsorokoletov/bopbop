@@ -82,6 +82,8 @@ Then load the Chrome extension ([2-minute guide](prototype/INSTALL.md)) and ask:
 
 **Firefox (preview):** install the [bopbop add-on](https://addons.mozilla.org/firefox/addon/bopbop/) and start the server with `--browser firefox`. Add `--launch` for a separate Firefox with trusted input and `eval`, `console`, `network`, `emulate`, or `--connect <port>` for your own Firefox. Chrome and Firefox take the same flags and variables. See [Firefox mode](docs/firefox-mode.md).
 
+**Android (preview):** connect your phone by USB, allow USB debugging, and start the server with `--browser android`. The agent uses Chrome on the phone, in its own tabs, with your sign-ins. No app and no extension. See [Android mode](docs/android-mode.md).
+
 ## Demos
 
 The extension pairs with the server by itself: no token to paste. Each video is 30–40 s.

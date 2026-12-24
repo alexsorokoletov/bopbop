@@ -1,5 +1,5 @@
 // Which browser and which mode: one set of settings for Chrome and Firefox.
-//   BBM_BROWSER = chrome (default) | firefox
+//   BBM_BROWSER = chrome (default) | firefox | android (Chrome on a phone, over adb; it has no modes)
 //   BBM_MODE    = extension (default) | launch | connect ("attach" is the same as connect)
 //   connect: Chrome takes BBM_CDP_URL, Firefox takes BBM_FIREFOX_BIDI (the --remote-debugging-port number)
 //   BBM_HEADLESS = 1 | 0 (launch mode; default: Chrome without a window, Firefox with one)
@@ -7,7 +7,7 @@
 // stops the server with the fix: a typo must never quietly start a different browser.
 import { parseBidiPort } from './firefox/attach.ts';
 
-export type BrowserName = 'chrome' | 'firefox';
+export type BrowserName = 'chrome' | 'firefox' | 'android';
 type BrowserMode = 'extension' | 'launch' | 'connect';
 
 export interface BrowserChoice {
@@ -15,6 +15,7 @@ export interface BrowserChoice {
   mode: BrowserMode;
   cdpUrl?: string; // Chrome, connect mode
   bidiPort?: number; // Firefox, connect mode
+  android?: { adb?: string; serial?: string }; // Android: the adb program and the phone
   xpi?: string; // Firefox, launch mode: the add-on package to install
   headless: boolean; // launch mode
   warnings: string[]; // settings that are ignored: log them
@@ -22,7 +23,7 @@ export interface BrowserChoice {
 
 type Env = Record<string, string | undefined>;
 
-const BROWSERS: BrowserName[] = ['chrome', 'firefox'];
+const BROWSERS: BrowserName[] = ['chrome', 'firefox', 'android'];
 const MODES: BrowserMode[] = ['extension', 'launch', 'connect'];
 const FIREFOX_ONLY = ['BBM_FIREFOX_LAUNCH', 'BBM_FIREFOX_BIDI', 'BBM_FIREFOX_XPI', 'BBM_FF_XPI'];
 const CHROME_LAUNCH_ONLY = ['BBM_CHROME', 'BBM_CHROME_ARGS'];
@@ -52,6 +53,13 @@ export function resolveBrowser(env: Env = process.env): BrowserChoice {
   if (headlessRaw !== undefined && headlessRaw !== '0' && headlessRaw !== '1')
     throw new Error(`BBM_HEADLESS=${JSON.stringify(headlessRaw)} is not valid: use 1 (no window) or 0 (a window)`);
   const warnings: string[] = [];
+
+  if (browser === 'android') {
+    const other = ['BBM_MODE', 'BBM_HEADLESS', 'BBM_CDP_URL', ...FIREFOX_ONLY, ...CHROME_LAUNCH_ONLY].filter((n) => value(env, n) !== undefined);
+    if (other.length)
+      throw new Error(`${named(other)} not for Android (it always uses Chrome on the phone, over adb): unset ${other.length > 1 ? 'them' : 'it'}`);
+    return { browser, mode: 'connect', android: { adb: value(env, 'BBM_ADB'), serial: value(env, 'BBM_ANDROID_SERIAL') }, headless: false, warnings };
+  }
 
   if (browser === 'chrome') {
     const firefoxOnly = FIREFOX_ONLY.filter((n) => value(env, n) !== undefined);
@@ -96,7 +104,8 @@ export const USAGE = `Usage: bopbop [doctor] [options]
   doctor                    check that the extension or add-on is installed and pairs
 
 Options (each sets the environment variable in brackets):
-  --browser chrome|firefox  the browser (BBM_BROWSER; default chrome)
+  --browser chrome|firefox|android
+                            the browser (BBM_BROWSER; default chrome). android: Chrome on a phone, over adb
   --mode extension|launch|connect
                             (BBM_MODE; default extension: your own browser, through the bopbop extension)
   --launch                  same as --mode launch: a separate browser with a temporary profile

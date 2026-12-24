@@ -23,6 +23,7 @@ import { runCall, checkCall, outsideCall } from './call.ts';
 import { ControllerSource } from './session.ts';
 import type { CDPBrowser } from './cdp/browser.ts';
 import { Overlay, agentName, overlayMode } from './overlay.ts';
+import { connectAndroid } from './android/browser.ts';
 import { FirefoxSource } from './firefox/source.ts';
 import { setupFirefoxNativePairing } from './firefox/native-host.ts';
 import { resolveBrowser, parseCli, USAGE, type BrowserChoice } from './browser-mode.ts';
@@ -80,7 +81,8 @@ let relay: RelayServer | undefined;
 /** Opens the browser link; called again after a link dropped. Extension mode keeps one relay port for the
  *  life of the process: the extension pairs again on it after a reload or a Chrome restart. */
 export async function createBrowser(): Promise<CDPBrowser> {
-  const { mode, cdpUrl, headless } = resolveBrowser();
+  const { android, mode, cdpUrl, headless } = resolveBrowser();
+  if (android) return connectAndroid(android);
   if (mode === 'connect') return connectCDP(cdpUrl!);
   if (mode === 'extension') {
     // A fixed BBM_RELAY_PORT pins one port; by default each parallel session takes the first free one of the SLOTS.

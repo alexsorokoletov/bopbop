@@ -12,13 +12,19 @@ import { Controller } from '../../src/controller.ts';
 import { startRelay } from '../../src/relay.ts';
 import { launchWithExtension } from '../helpers/extension.mjs';
 import { randomBytes } from 'node:crypto';
+import { adb, connectAndroid } from '../../src/android/browser.ts';
 
 // BBM_TEST_MODE=extension runs the same suite through the extension relay (chrome.debugger) instead of direct CDP.
 const MODE = process.env.BBM_TEST_MODE || 'launch';
+// BBM_TEST_MODE=android: Chrome on a phone over adb; adb reverse gives the phone the fixture server.
+const device = { adb: process.env.BBM_ADB, serial: process.env.BBM_ANDROID_SERIAL };
 let srv, browser, chromium, c;
 before(async () => {
   srv = await startServer({ port: 0, spaDelay: [400, 800] });
-  if (MODE === 'extension') {
+  if (MODE === 'android') {
+    for (const p of [srv.port, srv.altPort]) await adb(['reverse', `tcp:${p}`, `tcp:${p}`], device);
+    browser = await connectAndroid(device);
+  } else if (MODE === 'extension') {
     const token = randomBytes(16).toString('hex');
     const port = +(process.env.BBM_RELAY_PORT || 9333);
     const relay = startRelay({ port, token, timeoutMs: 30000, log: () => {} });
@@ -33,6 +39,7 @@ before(async () => {
 after(async () => {
   await browser?.close();
   await chromium?.close();
+  if (MODE === 'android') for (const p of [srv.port, srv.altPort]) await adb(['reverse', '--remove', `tcp:${p}`], device);
   await srv?.close();
 });
 
@@ -170,8 +177,8 @@ test('canvas (screenshot + click_xy)', async () => {
   const shot = await c.screenshot({});
   assert.ok(shot.data.length > 1000);
   const box = JSON.parse(await c.evaluate({ expression: `JSON.stringify(document.querySelector('canvas').getBoundingClientRect())` }));
-  const k = box.width / 640;
-  const [x, y] = [box.left + (418 + 85) * k, box.top + (262 + 31) * k];
+  // a phone viewport shrinks only the width
+  const [x, y] = [box.left + (418 + 85) * (box.width / 640), box.top + (262 + 31) * (box.height / 420)];
   await act([{ click_xy: [x, y] }], { snapshot: 'none' });
   await verify('canvas');
 });

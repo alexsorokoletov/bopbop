@@ -823,6 +823,12 @@
     return { focused: deepActive() === e };
   }
 
+  /** Takes the focus off its field: a phone then closes the on-screen keyboard. */
+  function blurActive() {
+    const e = deepActive();
+    if (e instanceof HTMLElement) e.blur();
+  }
+
   // querySelectorAll that also searches open shadow roots.
   /** @param {string} sel @param {Document | ShadowRoot} [root] @returns {Element[]} */
   function deepQueryAll(sel, root = document) {
@@ -867,7 +873,14 @@
   function info(ref) {
     const e = el(ref);
     const r = role(e);
-    return { tag: e.localName, type: e.type || null, role: r, multiple: !!e.multiple, name: clip(accName(e, r || e.localName) || '', 40) };
+    return {
+      tag: e.localName,
+      type: e.type || null,
+      role: r,
+      multiple: !!e.multiple,
+      focused: deepActive() === e,
+      name: clip(accName(e, r || e.localName) || '', 40),
+    };
   }
 
   // ---- text extraction ----
@@ -1625,16 +1638,36 @@
   function armHit(ref) {
     const e = el(ref);
     hitWatch.get(ref)?.off();
-    const w = { hit: false, off: () => {} };
+    // touched, clicked: anywhere in the page (a redraw can put a new copy of the element under the finger)
+    const w = { hit: false, touched: false, clicked: false, onClick: () => {}, off: () => {} };
+    const types = ['pointerdown', 'mousedown', 'click'];
     const on = (/** @type {Event} */ ev) => {
+      if (ev.type === 'click') {
+        w.clicked = true;
+        w.onClick();
+        return;
+      }
+      w.touched = true;
       if (ev.composedPath().includes(e)) w.hit = true;
     };
-    for (const type of ['pointerdown', 'mousedown']) window.addEventListener(type, on, true);
+    for (const type of types) window.addEventListener(type, on, true);
     w.off = () => {
-      for (const type of ['pointerdown', 'mousedown']) window.removeEventListener(type, on, true);
+      for (const type of types) window.removeEventListener(type, on, true);
     };
     hitWatch.set(ref, w);
     return true;
+  }
+  /** Waits up to ms for a click after armHit(ref), then disarms: what the page got. @param {string} ref @param {number} ms */
+  async function hitWait(ref, ms) {
+    const w = hitWatch.get(ref);
+    if (!w) return null;
+    if (!w.clicked)
+      await new Promise((/** @type {(v?: unknown) => void} */ done) => {
+        w.onClick = done;
+        setTimeout(done, ms);
+      });
+    hitResult(ref);
+    return { touched: w.touched, clicked: w.clicked };
   }
   function hitResult(ref) {
     const w = hitWatch.get(ref);
@@ -1692,6 +1725,8 @@
     rect,
     armHit,
     hitResult,
+    hitWait,
+    blurActive,
     hasText,
   };
 })();

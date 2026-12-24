@@ -963,7 +963,43 @@ export class Tab {
   }
 
   // ---- input ----
+  get touch() {
+    return !!this.browser?.touch;
+  }
+
+  /** A finger tap. With mouse events on a phone, the press moves the focus, the on-screen keyboard closes and moves the
+   *  page, and the release lands elsewhere: no click. A tap is one gesture. */
+  async #tap(x: number, y: number) {
+    // The keyboard makes the visible part smaller and pans it: wait until it stands still, then count from its corner.
+    const visible = () =>
+      this.root
+        .send('Page.getLayoutMetrics')
+        .then(({ cssVisualViewport: v }) => ({ x: v.offsetX as number, y: v.offsetY as number, h: v.clientHeight as number }));
+    let v = await visible();
+    for (let i = 0; i < 10; i++) {
+      await sleep(50);
+      const now = await visible();
+      if (now.y === v.y && now.h === v.h) break;
+      v = now;
+    }
+    if (y < v.y || y > v.y + v.h) {
+      // the keyboard covers the point: close it, as a person does, and the whole page is visible again
+      const frames = [...this.frames].filter(([, f]) => f.ctx).map(([id]) => id);
+      await Promise.all(frames.map((id) => this.call(id, 'blurActive', [], { retry: false }).catch(() => {})));
+      const { h } = v;
+      for (let i = 0; i < 20 && v.h <= h; i++) {
+        await sleep(50);
+        v = await visible();
+      }
+    }
+    const at = { x: x - v.x, y: y - v.y };
+    if (at.y < 0 || at.y > v.h) throw new Error('this point is not on the visible part of the page: scroll first');
+    await this.root.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+    await this.root.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+
   async mouseClick(x: number, y: number, { button = 'left', count = 1, modifiers = 0 }: ClickOpts = {}) {
+    if (this.touch && button === 'left' && count === 1 && !modifiers) return this.#tap(x, y);
     const s = this.root;
     await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
     for (let i = 1; i <= count; i++) {
@@ -983,22 +1019,30 @@ export class Tab {
   async click(ref: string, opts: ClickOpts = {}) {
     let p = await this.point(ref);
     p = await this.#showAt(opts.verb || 'click', p, ref);
-    if (p.fid === this.mainFrameId) {
+    if (p.fid === this.mainFrameId && !this.touch) {
       await this.mouseClick(p.x, p.y, opts);
       this.overlay?.click(this);
       return p;
     }
     // In a child frame, the browser can send the press to an outer frame while the hit-test data of a frame
     // in another process is not ready yet (just after a load): check that the element got it, else retry once.
+    // A phone drops a tap while it animates a new tab: retry that too.
     for (let attempt = 0; ; attempt++) {
       await this.call(p.fid, 'armHit', [ref]).catch(() => null);
       await this.mouseClick(p.x, p.y, opts);
       this.overlay?.click(this);
-      const hit = await this.call(p.fid, 'hitResult', [ref]).catch(() => null);
-      if (hit !== false || attempt > 0) return p;
+      const missed = this.touch ? await this.#tapMissed(p.fid, ref) : (await this.call(p.fid, 'hitResult', [ref]).catch(() => null)) === false;
+      if (!missed || attempt > 0) return p;
       await sleep(100);
       p = await this.point(ref);
     }
+  }
+
+  /** Waits until the page got the click: a phone delivers it late. True only when no touch reached the page at all: a
+   *  second tap could otherwise repeat what the first one did. No answer means the click replaced the document. */
+  async #tapMissed(fid: string, ref: string): Promise<boolean> {
+    const got: { touched: boolean; clicked: boolean } | null = await this.call(fid, 'hitWait', [ref, 1000], { retry: false }).catch(() => null);
+    return !!got && !got.touched && !got.clicked;
   }
 
   async hover(ref: string) {
@@ -1022,9 +1066,11 @@ export class Tab {
       const res = await this.setValue(ref, text);
       notes.push(`set value ${JSON.stringify(res.value)}`);
     } else {
+      // a second tap into an editor would move its caret and drop a pending style (Bold)
+      const editing = this.touch && info.focused;
       try {
-        const p = await this.click(ref, { verb: 'type' });
-        if (p.covered) notes.push(`covered by ${p.covered}`);
+        const p = editing ? undefined : await this.click(ref, { verb: 'type' });
+        if (p?.covered) notes.push(`covered by ${p.covered}`);
       } catch (e: any) {
         notes.push(e.message);
       }
