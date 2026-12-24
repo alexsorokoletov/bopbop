@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readdirSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
+import { checkCall, outsideCall } from '../call.ts';
 import { CDPConnection, webSocketTransport, type Json } from './connection.ts';
 
 export interface TargetInfo {
@@ -53,6 +54,11 @@ export class CDPBrowser {
     return true;
   }
 
+  /** The session sees only its own tabs. */
+  get ownOnly() {
+    return !!this.#own;
+  }
+
   #checkOwn(targetId: string) {
     if (this.#own && !this.#own.has(targetId)) throw new Error('not a tab of this session');
   }
@@ -93,7 +99,9 @@ export class CDPBrowser {
   }
 
   async createTab(url = 'about:blank', { background = false, newWindow = false } = {}): Promise<string> {
-    const { targetId } = await this.conn.send('Target.createTarget', { url, background, ...(newWindow ? { newWindow } : {}) });
+    checkCall('opening a tab');
+    // outside the call: a reply after its deadline must still record that the tab is ours, or nobody could close it
+    const { targetId } = await outsideCall(() => this.conn.send('Target.createTarget', { url, background, ...(newWindow ? { newWindow } : {}) }));
     if (this.#own) {
       // its targetCreated event came before this reply and was not accepted; targetInfoChanged fills in the rest
       this.#own.add(targetId);

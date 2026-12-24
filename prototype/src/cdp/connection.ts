@@ -18,6 +18,7 @@ class CDPError extends Error {
 const isRelease = (method: string, params: Json) =>
   (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') ||
   (method === 'Input.dispatchKeyEvent' && params?.type === 'keyUp') ||
+  (method === 'Input.dispatchTouchEvent' && params?.type === 'touchEnd') ||
   (method === 'Input.setInterceptDrags' && params?.enabled === false);
 
 export class CDPConnection {

@@ -2,6 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { connectCDP, launchChromium } from '../../src/cdp/browser.ts';
+import { runCall } from '../../src/call.ts';
 import { Controller } from '../../src/controller.ts';
 import { sleep, until } from '../helpers/overlay.mjs';
 
@@ -37,10 +38,31 @@ test('direct access to a user tab is refused', async () => {
   await assert.rejects(async () => own.attach(userTab), /not a tab of this session/);
   await assert.rejects(async () => own.closeTab(userTab), /not a tab of this session/);
 });
+test('only downloads of an agent tab are reported', async () => {
+  const save = (name) => `(() => { const a = document.createElement('a'); a.download = '${name}'; a.href = 'data:text/plain,x'; a.click(); return 1; })()`;
+  const { sessionId } = await chrome.conn.send('Target.attachToTarget', { targetId: userTab, flatten: true });
+  await chrome.conn.send('Runtime.evaluate', { expression: save('private.txt'), userGesture: true }, sessionId);
+  await sleep(500);
+  await c.navigate('data:text/html,<title>agent</title><a download="agent.txt" href="data:text/plain,x">Save</a>');
+  const saved = await c.act([{ click: 'text=Save' }, { wait: 500 }]);
+  assert.match(saved.text, /agent\.txt/);
+  assert.deepEqual(
+    [...c.downloads.values()].map((d) => d.name),
+    ['agent.txt'],
+  );
+});
+test('a tab whose creation is confirmed after the deadline still belongs to the session', async () => {
+  const before = own.listTabs().length;
+  const state = { expired: false };
+  const opening = runCall(state, () => own.createTab('data:text/html,<title>late</title>'));
+  state.expired = true;
+  await opening.catch(() => {});
+  assert.equal(own.listTabs().length, before + 1);
+});
 test('close closes the agent tabs and keeps the user tabs', async () => {
   await own.close();
   await sleep(300);
   const left = (await chrome.conn.send('Target.getTargets')).targetInfos.filter((t) => t.type === 'page').map((t) => t.title);
   assert.ok(left.includes('private') && left.includes('later'), left.join());
-  assert.ok(!left.includes('agent'), left.join());
+  assert.ok(!left.includes('agent') && !left.includes('late'), left.join());
 });

@@ -967,39 +967,51 @@ export class Tab {
     return !!this.browser?.touch;
   }
 
-  /** A finger tap. With mouse events on a phone, the press moves the focus, the on-screen keyboard closes and moves the
-   *  page, and the release lands elsewhere: no click. A tap is one gesture. */
-  async #tap(x: number, y: number) {
-    // The keyboard makes the visible part smaller and pans it: wait until it stands still, then count from its corner.
-    const visible = () =>
+  /** The visible part of the page, once the on-screen keyboard stands still: it makes that part smaller and pans it. */
+  async visible() {
+    const read = () =>
       this.root
         .send('Page.getLayoutMetrics')
         .then(({ cssVisualViewport: v }) => ({ x: v.offsetX as number, y: v.offsetY as number, h: v.clientHeight as number }));
-    let v = await visible();
+    let v = await read();
     for (let i = 0; i < 10; i++) {
       await sleep(50);
-      const now = await visible();
+      const now = await read();
       if (now.y === v.y && now.h === v.h) break;
       v = now;
     }
-    if (y < v.y || y > v.y + v.h) {
-      // the keyboard covers the point: close it, as a person does, and the whole page is visible again
-      const frames = [...this.frames].filter(([, f]) => f.ctx).map(([id]) => id);
-      await Promise.all(frames.map((id) => this.call(id, 'blurActive', [], { retry: false }).catch(() => {})));
-      const { h } = v;
-      for (let i = 0; i < 20 && v.h <= h; i++) {
-        await sleep(50);
-        v = await visible();
-      }
-    }
+    return v;
+  }
+
+  /** Closes the on-screen keyboard when it covers a point, as a person does. True: closed, and the page may have moved. */
+  async uncover(y: number): Promise<boolean> {
+    const { y: top, h } = await this.visible();
+    if (y >= top && y <= top + h) return false;
+    const frames = [...this.frames].filter(([, f]) => f.ctx).map(([id]) => id);
+    await Promise.all(frames.map((id) => this.call(id, 'blurActive', [], { retry: false }).catch(() => {})));
+    for (let i = 0; i < 4; i++) if ((await this.visible()).h > h) return true;
+    return false;
+  }
+
+  /** A finger tap. With mouse events on a phone, the press moves the focus, the on-screen keyboard closes and moves the
+   *  page, and the release lands elsewhere: no click. A tap is one gesture. */
+  async tap(x: number, y: number) {
+    const v = await this.visible();
     const at = { x: x - v.x, y: y - v.y };
     if (at.y < 0 || at.y > v.h) throw new Error('this point is not on the visible part of the page: scroll first');
-    await this.root.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
-    await this.root.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    let sent = true;
+    try {
+      await this.root.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+    } catch (e: any) {
+      if (/^stopped before .*passed its deadline/.test(e.message)) sent = false; // the guard stopped it: never reached the page
+      throw e;
+    } finally {
+      if (sent) await this.root.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); // no finger stays down
+    }
   }
 
   async mouseClick(x: number, y: number, { button = 'left', count = 1, modifiers = 0 }: ClickOpts = {}) {
-    if (this.touch && button === 'left' && count === 1 && !modifiers) return this.#tap(x, y);
+    if (this.touch && button === 'left' && count === 1 && !modifiers) return this.tap(x, y);
     const s = this.root;
     await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
     for (let i = 1; i <= count; i++) {
@@ -1018,6 +1030,7 @@ export class Tab {
 
   async click(ref: string, opts: ClickOpts = {}) {
     let p = await this.point(ref);
+    if (this.touch && (await this.uncover(p.y))) p = await this.point(ref); // measure again: the page may have moved
     p = await this.#showAt(opts.verb || 'click', p, ref);
     if (p.fid === this.mainFrameId && !this.touch) {
       await this.mouseClick(p.x, p.y, opts);

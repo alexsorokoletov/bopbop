@@ -298,11 +298,13 @@ export class Controller {
       ent.tab = null;
     });
     browser.conn?.on?.('Bbm.download', (d) => this.#download(d as Download));
-    browser.conn?.on?.('Browser.downloadWillBegin', ({ guid, url, suggestedFilename }) =>
-      this.#download({ id: guid, url, name: suggestedFilename, state: 'in progress' }),
-    );
+    browser.conn?.on?.('Browser.downloadWillBegin', ({ frameId, guid, url, suggestedFilename }) => {
+      // these events cover the whole browser: with ownOnly, a download from a tab of the user is not ours to report
+      if (browser.ownOnly && !this.#ownsFrame(frameId)) return;
+      this.#download({ id: guid, url, name: suggestedFilename, state: 'in progress' });
+    });
     browser.conn?.on?.('Browser.downloadProgress', ({ guid, state, receivedBytes, filePath }) => {
-      if (state === 'inProgress') return;
+      if (state === 'inProgress' || (browser.ownOnly && !this.downloads.has(guid))) return;
       this.#download({ id: guid, state: state === 'completed' ? 'complete' : 'interrupted', bytes: receivedBytes, path: filePath });
     });
     browser.onTabCreated((t: TargetInfo) => {
@@ -399,6 +401,11 @@ export class Controller {
         }
       }
     }
+  }
+
+  #ownsFrame(frameId: string): boolean {
+    if (this.byTarget.has(frameId)) return true; // a page's main frame has the id of its target
+    return [...this.tabs.values()].some(({ tab }) => tab?.frames.has(frameId));
   }
 
   #download(update: Partial<Download> & { id: string }) {
@@ -976,6 +983,8 @@ export class Controller {
     }
     if (st.click_xy !== undefined) {
       const [x, y] = st.click_xy;
+      // the page may have moved: the point from the agent's screenshot is not safe to tap any more
+      if (tab.touch && (await tab.uncover(y))) throw new Error('the on-screen keyboard covered this point; it is closed now: take a new screenshot');
       await this.overlay?.show(tab, { state: 'acting', label: actionLabel('click'), x, y });
       await tab.mouseClick(x, y, { button: st.button, count: st.count });
       this.overlay?.click(tab);
