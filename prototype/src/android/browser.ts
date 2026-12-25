@@ -57,10 +57,12 @@ export async function connectAndroid(device: AndroidDevice = {}, own = new Set<s
   };
   process.once('exit', onExit);
   let dropped: Promise<unknown> | undefined;
+  const disarm = () => process.off('exit', onExit);
   const drop = () =>
-    (dropped ||= adb(remove, device)
-      .catch(() => {}) // the phone is gone, and its forwards with it
-      .then(() => process.off('exit', onExit)));
+    (dropped ||= adb(remove, device).then(disarm, (e) => {
+      // The phone is gone, and its forwards with it. After any other error the forward can still be there: the exit tries again.
+      if (/not found|no devices/.test(e.cause?.stderr)) disarm();
+    }));
   try {
     const wsUrl = await waitForChrome(`http://127.0.0.1:${port}`);
     const browser = await connectCDP(wsUrl, { own, onClose: drop });

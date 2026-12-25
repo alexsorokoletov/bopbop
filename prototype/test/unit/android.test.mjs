@@ -13,13 +13,15 @@ import { until } from '../helpers/overlay.mjs';
 const SRC = new URL('../../src/', import.meta.url);
 
 /** Runs node with a fake adb that logs its calls, and returns the log after the process ended. Port 9 (discard):
- *  nothing answers, so bopbop waits for Chrome until it is stopped. slow: seconds that `adb forward` takes. */
-async function adbCalls(args, { slow = 0, signal } = {}) {
+ *  nothing answers, so bopbop waits for Chrome until it is stopped. slow: seconds that `adb forward` takes.
+ *  failFirst: the error of the first `forward --remove`. */
+async function adbCalls(args, { slow = 0, signal, failFirst } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'bbm-adb-'));
   try {
     const adb = join(dir, 'adb');
     const log = join(dir, 'log');
-    await writeFile(adb, `#!/bin/sh\necho "$@" >> '${log}'\ncase "$*" in *tcp:0*) sleep ${slow}; echo 9;; esac\n`);
+    const fail = failFirst ? `case "$*" in *--remove*) [ -e '${log}.1' ] || { touch '${log}.1'; echo "${failFirst}" >&2; exit 1; };; esac\n` : '';
+    await writeFile(adb, `#!/bin/sh\necho "$@" >> '${log}'\ncase "$*" in *tcp:0*) sleep ${slow}; echo 9;; esac\n${fail}`);
     await chmod(adb, 0o755);
     const env = { ...process.env, BBM_ADB: adb, BBM_ANDROID_SERIAL: 'S1', SRC: SRC.href };
     const child = spawn(process.execPath, args, { env, stdio: 'ignore' });
@@ -55,6 +57,23 @@ test('a process that exits while it connects removes the port forward', posix, a
 test('a process that is told to exit while adb makes the forward removes it', posix, async () => {
   assertRemoved(await adbCalls(exitAfter(200), { slow: 0.6 }));
 });
+// Chrome closes the connection at once (a fake that is no DevTools), so connectAndroid itself removes the forward.
+const failsToConnect = [
+  '--input-type=module',
+  '-e',
+  `globalThis.fetch = async () => ({ json: async () => ({ webSocketDebuggerUrl: 'ws://127.0.0.1:9' }) });
+   const { connectAndroid } = await import(process.env.SRC + 'android/browser.ts');
+   await connectAndroid({ adb: process.env.BBM_ADB, serial: 'S1' }).catch(() => {});
+   process.exit(0);`,
+];
+const removals = (calls) => calls.filter((l) => /--remove/.test(l)).length;
+test('a removal that failed is tried again at the exit', posix, async () => {
+  assert.equal(removals(await adbCalls(failsToConnect)), 1);
+  assert.equal(removals(await adbCalls(failsToConnect, { failFirst: 'error: protocol fault' })), 2);
+});
+test('a phone that is gone took its forwards with it: no second try', posix, async () => {
+  assert.equal(removals(await adbCalls(failsToConnect, { failFirst: "error: device 'S1' not found" })), 1);
+});
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
   test(`the doctor stopped by ${signal} removes the port forward`, posix, async () => {
     const doctor = [fileURLToPath(new URL('server.ts', SRC)), 'doctor', '--browser', 'android'];
@@ -69,4 +88,25 @@ test('close() ends when the browser does not answer, and runs the cleanup', { ti
   await browser.close();
   assert.ok(cleaned);
   assert.ok(Date.now() - t0 < 1500, 'inside the 2 s that the server has to shut down');
+});
+
+test('close() also closes a tab whose creation is not confirmed yet', async () => {
+  const closed = [];
+  let deliver;
+  const conn = new CDPConnection({
+    send: (raw) => {
+      const { id, method, params } = JSON.parse(raw);
+      if (method === 'Target.closeTarget') closed.push(params.targetId);
+      const slow = method === 'Target.createTarget' ? 100 : 0;
+      setTimeout(() => deliver(JSON.stringify({ id, result: { targetId: 't9' } })), slow);
+    },
+    onMessage: (cb) => (deliver = cb),
+    onClose: () => {},
+    close: () => {},
+  });
+  const browser = new CDPBrowser(conn, { own: new Set() });
+  const opening = browser.createTab('about:blank');
+  await browser.close();
+  assert.deepEqual(closed, ['t9']);
+  assert.equal(await opening, 't9');
 });

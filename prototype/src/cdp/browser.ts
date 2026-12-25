@@ -38,6 +38,7 @@ export class CDPBrowser {
   /** The ids of the session's tabs, when it must see only those: other tabs are not listed, and a command for one is
    *  refused. The caller keeps the set, so the session has its tabs again after a dropped connection. */
   #own?: Set<string>;
+  #creating = new Set<Promise<string>>(); // tabs asked for, whose id is not known yet
 
   constructor(conn: CDPConnection, { onClose, own }: { onClose?: () => unknown; own?: Set<string> } = {}) {
     this.#own = own;
@@ -104,13 +105,17 @@ export class CDPBrowser {
   async createTab(url = 'about:blank', { background = false, newWindow = false } = {}): Promise<string> {
     checkCall('opening a tab');
     // outside the call: a reply after its deadline must still record that the tab is ours, or nobody could close it
-    const { targetId } = await outsideCall(() => this.conn.send('Target.createTarget', { url, background, ...(newWindow ? { newWindow } : {}) }));
-    if (this.#own) {
-      // its targetCreated event came before this reply and was not accepted; targetInfoChanged fills in the rest
-      this.#own.add(targetId);
-      this.targets.set(targetId, { targetId, type: 'page', url, title: '' });
-    }
-    return targetId;
+    const creating = outsideCall(async () => {
+      const { targetId } = await this.conn.send('Target.createTarget', { url, background, ...(newWindow ? { newWindow } : {}) });
+      if (this.#own) {
+        // its targetCreated event came before this reply and was not accepted; targetInfoChanged fills in the rest
+        this.#own.add(targetId);
+        this.targets.set(targetId, { targetId, type: 'page', url, title: '' });
+      }
+      return targetId as string;
+    });
+    this.#creating.add(creating);
+    return creating.finally(() => this.#creating.delete(creating));
   }
 
   async closeTab(targetId: string) {
@@ -135,8 +140,12 @@ export class CDPBrowser {
   }
 
   async close() {
-    // the session's tabs close with it, the user's tabs stay as they were. At most 1 s: the cleanup below must always run
-    if (this.#own) await Promise.race([Promise.all([...this.#own].map((id) => this.closeTab(id).catch(() => {}))), sleep(1000)]);
+    // the session's tabs close with it, also those that open right now; the user's tabs stay as they were.
+    // At most 1 s: the cleanup below must always run
+    if (this.#own) {
+      const ids = [...this.#own, ...this.#creating];
+      await Promise.race([Promise.allSettled(ids.map(async (id) => this.closeTab(await id))), sleep(1000)]);
+    }
     try {
       this.conn.close();
     } catch {}
