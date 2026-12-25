@@ -679,6 +679,7 @@ async function main() {
   process.stdin.on('close', shutdown);
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
+  process.on('SIGHUP', shutdown); // the terminal closed
   const server = buildServer(() => source.get(), { overlay });
   await server.connect(new StdioServerTransport());
 }

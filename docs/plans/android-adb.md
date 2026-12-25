@@ -23,7 +23,7 @@ iPhone, wireless adb setup, sharing an open tab of the user, tab group labels.
 ## Security and privacy
 - The DevTools socket exposes all tabs of the phone's Chrome to this computer. The own-tabs filter is the guard; `attach`, `close` and `activate` refuse any other tab.
 - USB debugging gives this computer full access to the phone. The user must allow it on the phone. The docs say so.
-- The forwarded port is open on this computer's loopback address during the session, without a password, as with any `--remote-debugging-port`. It is removed at the end, also when bopbop exits while it connects or while Chrome does not answer.
+- The forwarded port is open on this computer's loopback address during the session, without a password, as with any `--remote-debugging-port`. It is removed at the end, also when bopbop or the doctor is stopped while it connects, or while Chrome does not answer.
 - `BBM_ALLOW`, `BBM_GUARD` and the upload roots work as in connect mode.
 - New program that bopbop starts: `adb` (`BBM_ADB` sets its path). No new dependency and no new network host.
 
