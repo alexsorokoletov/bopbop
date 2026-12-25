@@ -352,6 +352,11 @@ class Session {
       else {
         const tabId = this.tabOf(sessionId);
         if (tabId == null || !this.agentTabs.has(tabId)) throw new Error(`unknown session ${sessionId}`);
+        if (method === 'Page.captureScreenshot') {
+          const { windowId } = await chrome.tabs.get(tabId);
+          const { state } = await chrome.windows.get(windowId);
+          if (state === 'minimized') throw new Error('The tab’s browser window is minimized. Ask the user to restore the window, then retry the screenshot.');
+        }
         const target: chrome.debugger.DebuggerSession = sessionId.startsWith('tab-') ? { tabId } : { tabId, sessionId };
         // Chrome refuses commands while another extension's frame is in the page (it can appear on any load):
         // remove it and send the command once more.
