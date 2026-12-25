@@ -31,7 +31,9 @@ async function adbCalls(args, { slow = 0, signal, failForward, failFirst, onForw
       `#!/bin/sh\necho "$@" >> '${log}'\ncase "$*" in *--no-rebind*) sleep ${slow}; ${failForward ? `echo "${failForward}" >&2; exit 1` : ':'};; esac\n${fail}`,
     );
     await chmod(adb, 0o755);
-    const env = { ...process.env, BBM_ADB: adb, BBM_ANDROID_SERIAL: 'S1', SRC: SRC.href };
+    // Without the settings of this test run: Android mode refuses those of desktop Chrome (CI sets BBM_HEADLESS).
+    const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('BBM_')));
+    const env = { ...inherited, BBM_ADB: adb, BBM_ANDROID_SERIAL: 'S1', SRC: SRC.href };
     const child = spawn(process.execPath, args, { env, stdio: 'ignore' });
     const ended = new Promise((r) => child.once('exit', r));
     const calls = async () => (await readFile(log, 'utf8').catch(() => '')).trim().split('\n');
