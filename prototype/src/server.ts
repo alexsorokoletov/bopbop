@@ -112,7 +112,7 @@ export function requestedMs(args: any): number {
     (Number(st?.wait) || 0);
   return (Number(args?.timeout) || 0) + steps.reduce((n, st) => n + stepMs(st), 0);
 }
-function withDeadline(name: string, cb: (...a: any[]) => Promise<CallToolResult>, overlay?: Overlay) {
+function withDeadline(name: string, cb: (...a: any[]) => Promise<CallToolResult>, overlay: Overlay | undefined, firefox: boolean) {
   return async (...a: any[]): Promise<CallToolResult> => {
     const base = Number(process.env.BBM_CALL_TIMEOUT_MS) || 120_000;
     const asked = requestedMs(a[0]);
@@ -134,6 +134,10 @@ function withDeadline(name: string, cb: (...a: any[]) => Promise<CallToolResult>
           }, every)
         : undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const recovery =
+      name === 'screenshot' && !firefox
+        ? 'the browser may not be drawing the page. The window may be hidden, minimized, or on a locked screen. Show the window, or use snapshot, extract or read to get the page text. If those also time out, navigate reload or open a new tab.'
+        : 'the page or the browser may be stuck. Run tabs list, then navigate reload or open a new tab.';
     const deadline = new Promise<CallToolResult>((resolve) => {
       timer = setTimeout(
         () =>
@@ -141,7 +145,7 @@ function withDeadline(name: string, cb: (...a: any[]) => Promise<CallToolResult>
             content: [
               {
                 type: 'text',
-                text: `error: no answer from the browser in ${limit / 1000} s (${name}): the page or the browser may be stuck. Run tabs list, then navigate reload or open a new tab.`,
+                text: `error: no answer from the browser in ${limit / 1000} s (${name}): ${recovery}`,
               },
             ],
             isError: true,
@@ -193,7 +197,7 @@ export function buildServer(
   const bidiOnly = new Map<string, RegisteredTool>();
   server.registerTool = ((name: string, config: any, cb: any) => {
     if (omit.has(name)) return undefined;
-    const tool = register(name, config, withDeadline(name, cb, overlay));
+    const tool = register(name, config, withDeadline(name, cb, overlay, firefox));
     if (firefox && FIREFOX_OMITTED_TOOLS.includes(name)) {
       bidiOnly.set(name, tool);
       if (!bidi) tool.disable();

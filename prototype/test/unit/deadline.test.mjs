@@ -8,8 +8,8 @@ import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { buildServer } from '../../src/server.ts';
 import { callsRunning } from '../../src/call.ts';
 
-async function connect(controller) {
-  const server = buildServer(() => controller);
+async function connect(controller, options) {
+  const server = buildServer(() => controller, options);
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a);
   const client = new Client({ name: 'test', version: '0' });
@@ -27,6 +27,27 @@ test('a call the browser never answers ends at the deadline with a clear error',
   assert.equal(r.isError, true);
   assert.match(r.content[0].text, /no answer from the browser in 0\.4 s/);
 });
+
+for (const firefox of [false, true]) {
+  test(`${firefox ? 'Firefox keeps the generic' : 'Chromium gives a recovery hint on'} screenshot timeout`, async (t) => {
+    const previous = process.env.BBM_CALL_TIMEOUT_MS;
+    process.env.BBM_CALL_TIMEOUT_MS = '100';
+    t.after(() => {
+      if (previous === undefined) delete process.env.BBM_CALL_TIMEOUT_MS;
+      else process.env.BBM_CALL_TIMEOUT_MS = previous;
+    });
+    const client = await connect({ ...stuck, screenshot: () => new Promise(() => {}) }, { firefox });
+    t.after(() => client.close());
+    const result = await client.callTool({ name: 'screenshot', arguments: {} });
+    assert.equal(result.isError, true);
+    assert.equal(
+      result.content[0].text,
+      firefox
+        ? 'error: no answer from the browser in 0.1 s (screenshot): the page or the browser may be stuck. Run tabs list, then navigate reload or open a new tab.'
+        : 'error: no answer from the browser in 0.1 s (screenshot): the browser may not be drawing the page. The window may be hidden, minimized, or on a locked screen. Show the window, or use snapshot, extract or read to get the page text. If those also time out, navigate reload or open a new tab.',
+    );
+  });
+}
 
 test('a call past its deadline no longer counts as running (idle detach waits only for live calls)', async () => {
   process.env.BBM_CALL_TIMEOUT_MS = '300';
