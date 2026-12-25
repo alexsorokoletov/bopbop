@@ -3,7 +3,8 @@
 import type { CDPBrowser } from './cdp/browser.ts';
 import { Controller, type ControllerOptions } from './controller.ts';
 
-export const RECONNECT_NOTICE = '⚠ the browser connection dropped and is back: earlier tabs and refs are gone, tab ids start again at t1';
+export const RECONNECT_NOTICE =
+  '⚠ the browser connection dropped and is back: earlier refs are gone and tab ids start again at t1; tabs action=list shows the tabs that are still open';
 
 export class ControllerSource {
   #open: () => Promise<CDPBrowser>;

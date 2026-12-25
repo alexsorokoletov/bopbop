@@ -7,6 +7,7 @@ import { browserDataDirs, WEB_STORE_ID } from './native-host.ts';
 import { listenRelayAuto, DEFAULT_PORT, SLOTS, TOKEN_FILE } from './relay.ts';
 import { packageVersion } from './version.ts';
 import { resolveBrowser, type BrowserName } from './browser-mode.ts';
+import { androidCheck } from './android/doctor.ts';
 import { findFirefoxAddons, firefoxAddonReport, firefoxPairingCheck } from './firefox/doctor.ts';
 
 const STORE_URL = `https://chromewebstore.google.com/detail/${WEB_STORE_ID}`;
@@ -149,6 +150,7 @@ interface DoctorChecks {
   firefox: () => Report;
   firefoxPair: () => Promise<Report>;
   firefoxFound: () => boolean;
+  android: () => Promise<Report>;
 }
 
 const LIVE_CHECKS: DoctorChecks = {
@@ -157,6 +159,7 @@ const LIVE_CHECKS: DoctorChecks = {
   firefox: () => firefoxAddonReport(findFirefoxAddons()),
   firefoxPair: () => firefoxPairingCheck({ token: process.env.BBM_RELAY_TOKEN, ...firefoxPairingRange() }),
   firefoxFound: () => findFirefoxAddons().length > 0,
+  android: () => androidCheck(resolveBrowser().android ?? {}),
 };
 
 /** BBM_RELAY_PORT pins one Firefox relay port too, else the default Firefox slots. */
@@ -167,6 +170,13 @@ export async function runDoctor(
   write: (s: string) => void = (s) => process.stdout.write(s + '\n'),
   { browser = resolveBrowser().browser, checks = LIVE_CHECKS }: { browser?: BrowserName; checks?: DoctorChecks } = {},
 ): Promise<number> {
+  if (browser === 'android') {
+    write(`bopbop doctor ${packageVersion()} (Android)\n`);
+    const phone = await checks.android();
+    for (const l of phone.lines) write(`  ${l}`);
+    write(phone.ok ? '\nAll good.' : '\nFix the ✖ line above, then run npx bopbop doctor --browser android again.');
+    return phone.ok ? 0 : 1;
+  }
   const firefox = browser === 'firefox';
   write(`bopbop doctor ${packageVersion()}${firefox ? ' (Firefox)' : ''}\n`);
   write(firefox ? 'Firefox add-on' : 'Extension');

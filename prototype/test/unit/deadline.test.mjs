@@ -272,3 +272,27 @@ test('a snapshot whose child frame answers after the deadline fails (no late wri
     /passed its deadline/,
   );
 });
+
+test('a tap the browser got before the deadline still lifts the finger', async () => {
+  const { CDPConnection } = await import('../../src/cdp/connection.ts');
+  const { runCall } = await import('../../src/call.ts');
+  const { Tab } = await import('../../src/cdp/tab.ts');
+  const sent = [];
+  const state = { expired: false };
+  let deliver;
+  const conn = new CDPConnection({
+    send: (raw) => {
+      const { id, method, params } = JSON.parse(raw);
+      if (method === 'Input.dispatchTouchEvent') sent.push(params.type);
+      if (params.type === 'touchStart') state.expired = true; // the deadline passes while the browser handles the touch
+      const cssVisualViewport = { offsetX: 0, offsetY: 0, clientHeight: 600 };
+      setImmediate(() => deliver(JSON.stringify({ id, result: { cssVisualViewport } })));
+    },
+    onMessage: (cb) => (deliver = cb),
+    onClose: () => {},
+    close: () => {},
+  });
+  const fake = Object.create(Tab.prototype, { root: { value: conn } });
+  await runCall(state, () => fake.tap(10, 10)).catch(() => {});
+  assert.deepEqual(sent, ['touchStart', 'touchEnd']);
+});

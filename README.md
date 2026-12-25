@@ -82,9 +82,11 @@ Then load the Chrome extension ([2-minute guide](prototype/INSTALL.md)) and ask:
 
 **Firefox (preview):** install the [bopbop add-on](https://addons.mozilla.org/firefox/addon/bopbop/) and start the server with `--browser firefox`. Add `--launch` for a separate Firefox with trusted input and `eval`, `console`, `network`, `emulate`, or `--connect <port>` for your own Firefox. Chrome and Firefox take the same flags and variables. See [Firefox mode](docs/firefox-mode.md).
 
+**Android (preview):** connect your phone by USB, allow USB debugging, and start the server with `--browser android`. The agent uses Chrome on the phone, in its own tabs, with your sign-ins. No app and no extension. See [Android mode](docs/android-mode.md).
+
 ## Demos
 
-The extension pairs with the server by itself: no token to paste. Each video is 30–40 s.
+The extension pairs with the server by itself: no token to paste. Most videos are 30–40 s.
 
 | Video | What it shows |
 |---|---|
@@ -92,6 +94,7 @@ The extension pairs with the server by itself: no token to paste. Each video is 
 | [Codex on macOS](docs/demos/bopbop-mac-codex.mp4) | The same task in Codex. |
 | [Terminal on macOS](docs/demos/bopbop-mac-terminal.mp4) | The raw MCP calls: label the tab group, navigate, snapshot, click, read. |
 | [Share a tab](docs/demos/bopbop-share-tab.mp4) | The agent asks for your PBS tab and you click Share; right-click a page to share it or to stop sharing. |
+| [Android phone](docs/demos/bopbop-android.mp4) ([vertical](docs/demos/bopbop-android-vertical.mp4)) | The agent taps, types and reads pages in Chrome on a real Android phone. The [raw screen recording](docs/demos/bopbop-android-raw.mp4) has no edits except its start and end. |
 | [Windows 11 + Edge](docs/demos/bopbop-windows-edge.mp4) | Native pairing on Windows through the registry, then navigate and click. |
 
 ## Why it feels different

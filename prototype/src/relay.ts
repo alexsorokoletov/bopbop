@@ -190,6 +190,7 @@ export class RelayServer {
     await browser.init();
     browser.port = this.port;
     browser.mode = 'extension';
+    browser.localFiles = false; // a real install has no file-URL access
     browser.relay = this;
     this.#current = browser;
     this.#pairings++;

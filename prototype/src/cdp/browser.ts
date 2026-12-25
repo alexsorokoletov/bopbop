@@ -7,6 +7,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readdirSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { checkCall, outsideCall } from '../call.ts';
 import { CDPConnection, webSocketTransport, type Json } from './connection.ts';
 
 export interface TargetInfo {
@@ -29,18 +31,44 @@ export class CDPBrowser {
   port?: number;
   mode?: string;
   relay?: unknown; // extension mode: the RelayServer this link came from
+  touch = false; // a phone: click with a finger tap, not with mouse events
+  localFiles = true; // false: the browser cannot read files of this computer by path (upload sends their contents)
   wsUrl?: string; // launch mode: the browser's DevTools endpoint (tests connect a second client to it)
 
-  constructor(conn: CDPConnection, { onClose }: { onClose?: () => unknown } = {}) {
+  /** The ids of the session's tabs, when it must see only those: other tabs are not listed, and a command for one is
+   *  refused. The caller keeps the set, so the session has its tabs again after a dropped connection. */
+  #own?: Set<string>;
+  #creating = new Set<Promise<string>>(); // tabs asked for, whose id is not known yet
+
+  constructor(conn: CDPConnection, { onClose, own }: { onClose?: () => unknown; own?: Set<string> } = {}) {
+    this.#own = own;
     this.conn = conn;
     this.targets = new Map(); // targetId -> {targetId, url, title, openerId, type}
     this.listeners = { created: new Set(), destroyed: new Set(), changed: new Set() };
     this._onClose = onClose;
   }
 
+  /** A page of this session: any page, or with #own a tab it opened or one that such a tab opened. */
+  #accepts(t: TargetInfo): boolean {
+    if (t.type !== 'page') return false;
+    if (!this.#own || this.#own.has(t.targetId)) return true;
+    if (!t.openerId || !this.#own.has(t.openerId)) return false;
+    this.#own.add(t.targetId);
+    return true;
+  }
+
+  /** The session sees only its own tabs. */
+  get ownOnly() {
+    return !!this.#own;
+  }
+
+  #checkOwn(targetId: string) {
+    if (this.#own && !this.#own.has(targetId)) throw new Error('not a tab of this session');
+  }
+
   async init() {
     this.conn.on('Target.targetCreated', ({ targetInfo: t }) => {
-      if (t.type !== 'page') return;
+      if (!this.#accepts(t)) return;
       this.targets.set(t.targetId, t);
       for (const fn of this.listeners.created) fn(t);
     });
@@ -50,12 +78,19 @@ export class CDPBrowser {
       for (const fn of this.listeners.changed) fn(t);
     });
     this.conn.on('Target.targetDestroyed', ({ targetId }) => {
+      this.#own?.delete(targetId);
       if (!this.targets.delete(targetId)) return;
       for (const fn of this.listeners.destroyed) fn(targetId);
     });
     await this.conn.send('Target.setDiscoverTargets', { discover: true });
     const { targetInfos } = await this.conn.send('Target.getTargets');
-    for (const t of targetInfos as TargetInfo[]) if (t.type === 'page') this.targets.set(t.targetId, t);
+    // a popup can be listed before the tab that opened it: look again until no more are found
+    let found: number;
+    do {
+      found = this.targets.size;
+      for (const t of targetInfos as TargetInfo[]) if (this.#accepts(t)) this.targets.set(t.targetId, t);
+    } while (this.targets.size > found);
+    for (const id of this.#own ?? []) if (!this.targets.has(id)) this.#own!.delete(id); // closed while we were not connected
   }
 
   onTabCreated(fn: (t: TargetInfo) => void) {
@@ -73,28 +108,49 @@ export class CDPBrowser {
   }
 
   async createTab(url = 'about:blank', { background = false, newWindow = false } = {}): Promise<string> {
-    const { targetId } = await this.conn.send('Target.createTarget', { url, background, ...(newWindow ? { newWindow } : {}) });
-    return targetId;
+    checkCall('opening a tab');
+    // outside the call: a reply after its deadline must still record that the tab is ours, or nobody could close it
+    const creating = outsideCall(async () => {
+      const { targetId } = await this.conn.send('Target.createTarget', { url, background, ...(newWindow ? { newWindow } : {}) });
+      if (this.#own) {
+        // its targetCreated event came before this reply and was not accepted; targetInfoChanged fills in the rest
+        this.#own.add(targetId);
+        this.targets.set(targetId, { targetId, type: 'page', url, title: '' });
+      }
+      return targetId as string;
+    });
+    this.#creating.add(creating);
+    return creating.finally(() => this.#creating.delete(creating));
   }
 
-  closeTab(targetId: string) {
+  async closeTab(targetId: string) {
+    this.#checkOwn(targetId);
     return this.conn.send('Target.closeTarget', { targetId });
   }
-  activateTab(targetId: string) {
+  async activateTab(targetId: string) {
+    this.#checkOwn(targetId);
     return this.conn.send('Target.activateTarget', { targetId });
   }
 
   async attach(targetId: string) {
+    this.#checkOwn(targetId);
     const { sessionId } = await this.conn.send('Target.attachToTarget', { targetId, flatten: true });
     return this.conn.session(sessionId);
   }
 
   /** Extension relay: release the debugger of a tab (the infobar goes away); attach() takes it back. */
-  detach(targetId: string) {
+  async detach(targetId: string) {
+    this.#checkOwn(targetId);
     return this.conn.send('Target.detachFromTarget', { targetId });
   }
 
   async close() {
+    // the session's tabs close with it, also those that open right now; the user's tabs stay as they were.
+    // At most 1 s: the cleanup below must always run
+    if (this.#own) {
+      const ids = [...this.#own, ...this.#creating];
+      await Promise.race([Promise.allSettled(ids.map(async (id) => this.closeTab(await id))), sleep(1000)]);
+    }
     try {
       this.conn.close();
     } catch {}
@@ -213,14 +269,24 @@ export async function launchChromium({
   return browser;
 }
 
-/** Connect to a running browser: http://host:port or ws://... */
-export async function connectCDP(endpoint: string) {
-  let wsUrl = endpoint;
-  if (endpoint.startsWith('http')) {
-    const res = await fetch(new URL('/json/version', endpoint));
-    wsUrl = ((await res.json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl;
+/** The browser's DevTools WebSocket address, from http://host:port. */
+export async function debuggerUrl(endpoint: string, timeoutMs = 10_000): Promise<string> {
+  const res = await fetch(new URL('/json/version', endpoint), { signal: AbortSignal.timeout(timeoutMs) });
+  return ((await res.json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl;
+}
+
+/** Connect to a running browser: http://host:port or ws://... timeoutMs: for the connection and its first commands. */
+export async function connectCDP(endpoint: string, { own, onClose, timeoutMs }: { own?: Set<string>; onClose?: () => unknown; timeoutMs?: number } = {}) {
+  const wsUrl = endpoint.startsWith('http') ? await debuggerUrl(endpoint) : endpoint;
+  const giveUp = new AbortController();
+  const timer = timeoutMs && setTimeout(() => giveUp.abort(new Error('the browser did not finish connecting')), timeoutMs);
+  try {
+    const browser = new CDPBrowser(new CDPConnection(await webSocketTransport(wsUrl, giveUp.signal)), { own, onClose });
+    await browser.init();
+    return browser;
+  } catch (e) {
+    throw giveUp.signal.aborted ? giveUp.signal.reason : e;
+  } finally {
+    clearTimeout(timer);
   }
-  const browser = new CDPBrowser(new CDPConnection(await webSocketTransport(wsUrl)));
-  await browser.init();
-  return browser;
 }

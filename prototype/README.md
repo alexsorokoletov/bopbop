@@ -41,6 +41,17 @@ Needs Node.js 24+ and Chrome (or Edge, Brave, Chromium) 125+.
 
 Firefox gives add-ons no trusted input, so some sites ignore the agent's clicks. Add `--launch` for a separate Firefox with trusted input and 4 more tools, or `--connect <port>` for your own Firefox started with `--remote-debugging-port`. [Firefox mode](https://github.com/alexsorokoletov/bopbop/blob/main/docs/firefox-mode.md) explains the modes.
 
+### Android (preview)
+
+1. Install `adb` (macOS: `brew install --cask android-platform-tools`), turn on USB debugging on the phone, connect it by USB and tap **Allow**.
+2. Add the server with `--browser android`:
+
+   ```bash
+   claude mcp add -s user bopbop-android -- npx -y bopbop@latest --browser android
+   ```
+
+The agent uses Chrome on the phone, only in tabs that it opens. See [Android mode](../docs/android-mode.md).
+
 ## Tools
 
 | Tool | Use |
@@ -80,6 +91,7 @@ Set them when you add the server, for example `claude mcp add -s user bopbop -e 
 | `BBM_IDLE_DETACH_MS=10000` | Extension mode: after this many ms with no command, release the debugger, so Chrome's "started debugging this browser" bar goes away. The next command attaches again; refs stay valid. `0` = keep it attached (old behavior). |
 | `BBM_TRACE=1` | Timing traces on stderr. |
 | `BBM_BROWSER=firefox` (`--browser firefox`) | Use Firefox. Default `chrome`. |
+| `BBM_BROWSER=android` (`--browser android`) | Use Chrome on an Android phone, over `adb`. `BBM_ANDROID_SERIAL` picks one of several phones, `BBM_ADB` sets the path of `adb`. |
 | `BBM_MODE=connect` (`--connect <address>`) | Use a browser that you started with remote debugging, not the extension. Chrome: `BBM_CDP_URL=http://127.0.0.1:9222`. Firefox: `BBM_FIREFOX_BIDI=<port>`. |
 
 ## If it does not work
