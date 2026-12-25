@@ -94,7 +94,7 @@ The extension pairs with the server by itself: no token to paste. Most videos ar
 | [Codex on macOS](docs/demos/bopbop-mac-codex.mp4) | The same task in Codex. |
 | [Terminal on macOS](docs/demos/bopbop-mac-terminal.mp4) | The raw MCP calls: label the tab group, navigate, snapshot, click, read. |
 | [Share a tab](docs/demos/bopbop-share-tab.mp4) | The agent asks for your PBS tab and you click Share; right-click a page to share it or to stop sharing. |
-| [Android phone](docs/demos/bopbop-android.mp4) | The agent taps, types and reads pages in Chrome on a real Android phone. The [raw screen recording](docs/demos/bopbop-android-raw.mp4) has no edits except its start and end. |
+| [Android phone](docs/demos/bopbop-android.mp4) ([vertical](docs/demos/bopbop-android-vertical.mp4)) | The agent taps, types and reads pages in Chrome on a real Android phone. The [raw screen recording](docs/demos/bopbop-android-raw.mp4) has no edits except its start and end. |
 | [Windows 11 + Edge](docs/demos/bopbop-windows-edge.mp4) | Native pairing on Windows through the registry, then navigate and click. |
 
 ## Why it feels different
