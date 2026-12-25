@@ -977,7 +977,7 @@ export class Tab {
     for (let i = 0; i < 10; i++) {
       await sleep(50);
       const now = await read();
-      if (now.y === v.y && now.h === v.h) break;
+      if (now.x === v.x && now.y === v.y && now.h === v.h) break;
       v = now;
     }
     return v;

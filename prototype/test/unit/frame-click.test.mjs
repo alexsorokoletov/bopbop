@@ -67,3 +67,17 @@ async function tapsFor(ref, point) {
 test('a tap that the page did not get is retried once', async () => assert.equal(await tapsFor('e1', {}), 2));
 test('a tap on an iframe is not repeated: its document got the touch', async () => assert.equal(await tapsFor('e1', { frame: true }), 1));
 test('a tap in a child frame is not repeated: another frame can cover it', async () => assert.equal(await tapsFor('f1e1', {}), 1));
+
+test('a tap waits until the visible part of the page stands still, also sideways', async () => {
+  const { tab } = tabWithChild(async () => true);
+  const at = [];
+  const xs = [0, 100, 100];
+  const send = async (method, { touchPoints } = {}) => {
+    if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { offsetX: xs.length > 1 ? xs.shift() : xs[0], offsetY: 0, clientHeight: 600 } };
+    if (touchPoints[0]) at.push(touchPoints[0]);
+    return {};
+  };
+  Object.defineProperty(tab, 'root', { value: { send } });
+  await tab.tap(150, 50);
+  assert.deepEqual(at, [{ x: 50, y: 50 }]);
+});

@@ -60,6 +60,17 @@ test('a tab whose creation is confirmed after the deadline still belongs to the 
   await opening.catch(() => {});
   assert.equal(own.listTabs().length, before + 1);
 });
+test('a tap is not repeated on a page that hides its events from everyone else', async () => {
+  const hide = `let n = 0; for (const t of ['pointerdown', 'mousedown', 'click']) addEventListener(t, (e) => { e.stopImmediatePropagation(); if (t === 'click') document.title = 'clicks ' + ++n; }, true)`;
+  own.touch = true;
+  try {
+    await c.navigate(`data:text/html,<title>agent</title><script>${encodeURIComponent(hide)}</script><button>Go</button>`);
+    await c.act([{ click: 'text=Go' }, { wait: 500 }]);
+    assert.equal(await c.evaluate({ expression: 'document.title' }), 'clicks 1');
+  } finally {
+    own.touch = false;
+  }
+});
 test('after a dropped connection the session has its tabs again, and no tab of the user', async () => {
   const mine = own.listTabs().map((t) => t.targetId);
   const gone = mine[0];

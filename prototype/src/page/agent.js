@@ -1637,11 +1637,13 @@
 
   // Did a press reach the element? armHit before the click, hitResult after it (null: not armed).
   const hitWatch = new Map();
+  // The browser's own count: a page can keep an event from our listeners (stopImmediatePropagation), but not from this.
+  const presses = () => performance.eventCounts?.get('pointerdown') ?? 0;
   function armHit(ref) {
     const e = el(ref);
     hitWatch.get(ref)?.off();
     // touched, clicked: anywhere in the page (a redraw can put a new copy of the element under the finger)
-    const w = { hit: false, touched: false, clicked: false, onClick: () => {}, off: () => {} };
+    const w = { hit: false, touched: false, clicked: false, presses: presses(), onClick: () => {}, off: () => {} };
     const types = ['pointerdown', 'mousedown', 'click'];
     const on = (/** @type {Event} */ ev) => {
       if (ev.type === 'click') {
@@ -1669,7 +1671,7 @@
         setTimeout(done, ms);
       });
     hitResult(ref);
-    return { touched: w.touched, clicked: w.clicked };
+    return { touched: w.touched || presses() > w.presses, clicked: w.clicked };
   }
   function hitResult(ref) {
     const w = hitWatch.get(ref);
