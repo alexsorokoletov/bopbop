@@ -6,11 +6,12 @@ import { runCall } from '../../src/call.ts';
 import { Controller } from '../../src/controller.ts';
 import { sleep, until } from '../helpers/overlay.mjs';
 
+const tabs = new Set(); // the session's tab ids, kept across connections
 let chrome, own, c, userTab;
 before(async () => {
   chrome = await launchChromium();
   userTab = await chrome.createTab('data:text/html,<title>private</title>');
-  own = await connectCDP(chrome.wsUrl, { ownOnly: true });
+  own = await connectCDP(chrome.wsUrl, { own: tabs });
   c = new Controller(own);
   await c.init();
 });
@@ -58,6 +59,17 @@ test('a tab whose creation is confirmed after the deadline still belongs to the 
   state.expired = true;
   await opening.catch(() => {});
   assert.equal(own.listTabs().length, before + 1);
+});
+test('after a dropped connection the session has its tabs again, and no tab of the user', async () => {
+  const mine = own.listTabs().map((t) => t.targetId);
+  const gone = mine[0];
+  own.conn.close();
+  await chrome.closeTab(gone); // closed while nobody listened
+  await sleep(300);
+  own = await connectCDP(chrome.wsUrl, { own: tabs });
+  assert.deepEqual(new Set(own.listTabs().map((t) => t.targetId)), new Set(mine.slice(1)));
+  assert.ok(!tabs.has(gone));
+  await assert.rejects(async () => own.attach(userTab), /not a tab of this session/);
 });
 test('close closes the agent tabs and keeps the user tabs', async () => {
   await own.close();

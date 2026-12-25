@@ -774,7 +774,9 @@
     // name and box: for bopbop's own pointer overlay ("Clicking 'Save'")
     const name = clip(accName(e, role(e) || e.localName) || textOf(e, 40), 40);
     const rect = { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height };
-    return { x, y, healed: r.healed, covered, submits, name, rect };
+    // an embedded document is under the point: it gets the click, and this one sees nothing of it
+    const frame = !!hit?.matches('iframe,frame,object,embed');
+    return { x, y, healed: r.healed, covered, submits, name, rect, frame };
   }
 
   function describe(e) {

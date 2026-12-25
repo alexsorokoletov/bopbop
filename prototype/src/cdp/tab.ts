@@ -1044,7 +1044,7 @@ export class Tab {
       await this.call(p.fid, 'armHit', [ref]).catch(() => null);
       await this.mouseClick(p.x, p.y, opts);
       this.overlay?.click(this);
-      const missed = this.touch ? await this.#tapMissed(p.fid, ref) : (await this.call(p.fid, 'hitResult', [ref]).catch(() => null)) === false;
+      const missed = this.touch ? await this.#tapMissed(p, ref) : (await this.call(p.fid, 'hitResult', [ref]).catch(() => null)) === false;
       if (!missed || attempt > 0) return p;
       await sleep(100);
       p = await this.point(ref);
@@ -1052,10 +1052,11 @@ export class Tab {
   }
 
   /** Waits until the page got the click: a phone delivers it late. True only when no touch reached the page at all: a
-   *  second tap could otherwise repeat what the first one did. No answer means the click replaced the document. */
-  async #tapMissed(fid: string, ref: string): Promise<boolean> {
+   *  second tap could otherwise repeat what the first one did. No answer means the click replaced the document.
+   *  Only the main document can prove that, with no frame under the finger: else another document may have the touch. */
+  async #tapMissed({ fid, frame }: { fid: string; frame?: boolean }, ref: string): Promise<boolean> {
     const got: { touched: boolean; clicked: boolean } | null = await this.call(fid, 'hitWait', [ref, 1000], { retry: false }).catch(() => null);
-    return !!got && !got.touched && !got.clicked;
+    return !!got && !got.touched && !got.clicked && fid === this.mainFrameId && !frame;
   }
 
   async hover(ref: string) {

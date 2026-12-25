@@ -77,12 +77,13 @@ const STEP = z
 const tabArg = { tab: z.string().optional().describe('tab id, default current') };
 
 let relay: RelayServer | undefined;
+const androidTabs = new Set<string>(); // the tabs this session opened on the phone: a reconnect must find them again
 
 /** Opens the browser link; called again after a link dropped. Extension mode keeps one relay port for the
  *  life of the process: the extension pairs again on it after a reload or a Chrome restart. */
 export async function createBrowser(): Promise<CDPBrowser> {
   const { android, mode, cdpUrl, headless } = resolveBrowser();
-  if (android) return connectAndroid(android);
+  if (android) return connectAndroid(android, androidTabs);
   if (mode === 'connect') return connectCDP(cdpUrl!);
   if (mode === 'extension') {
     // A fixed BBM_RELAY_PORT pins one port; by default each parallel session takes the first free one of the SLOTS.
