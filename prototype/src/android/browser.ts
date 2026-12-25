@@ -2,6 +2,7 @@
 // DevTools socket, so the agent uses the phone's normal Chrome with the user's sign-ins, by plain CDP.
 // CDP shows every tab the user has open: `own` hides them, so no tool can read, change or close a tab of the user.
 import { execFile, execFileSync } from 'node:child_process';
+import { createServer, type AddressInfo } from 'node:net';
 import { promisify } from 'node:util';
 import { connectCDP, debuggerUrl, type CDPBrowser } from '../cdp/browser.ts';
 
@@ -47,8 +48,8 @@ export async function connectAndroid(device: AndroidDevice = {}, own = new Set<s
   // Chrome opens its DevTools socket only while it runs. This is also the slow part: it can start the adb server first.
   await adb(['shell', 'monkey', '-p', 'com.android.chrome', '-c', 'android.intent.category.LAUNCHER', '1'], device);
   // The forward belongs to the adb server and outlives us, so it must be removed also when the process exits in the middle
-  // of something. Made synchronously: no exit can come between the forward and its cleanup below.
-  const port = adbSync(['forward', 'tcp:0', 'localabstract:chrome_devtools_remote'], device, 5000);
+  // of something, or when adb makes it and then fails: we choose the port, so that we know it before adb answers.
+  const port = await freePort();
   const remove = ['forward', '--remove', `tcp:${port}`];
   const onExit = () => {
     try {
@@ -64,6 +65,8 @@ export async function connectAndroid(device: AndroidDevice = {}, own = new Set<s
       if (/not found|no devices/.test(e.cause?.stderr)) disarm();
     }));
   try {
+    // Synchronous: no exit can come between the forward and its removal. --no-rebind: never take over a forward of another program.
+    adbSync(['forward', '--no-rebind', `tcp:${port}`, 'localabstract:chrome_devtools_remote'], device, 5000);
     const wsUrl = await waitForChrome(`http://127.0.0.1:${port}`);
     const browser = await connectCDP(wsUrl, { own, onClose: drop, timeoutMs: CONNECT_MS });
     browser.touch = true;
@@ -71,9 +74,18 @@ export async function connectAndroid(device: AndroidDevice = {}, own = new Set<s
     browser.conn.on('close', () => void drop()); // the connection dropped without close()
     return browser;
   } catch (e) {
-    await drop();
+    if (/cannot (re)?bind/.test((e as any).cause?.stderr)) disarm(); // another program took the port first: not ours to remove
+    else await drop();
     throw e;
   }
+}
+
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((r) => server.close(r));
+  return port;
 }
 
 async function waitForChrome(endpoint: string): Promise<string> {

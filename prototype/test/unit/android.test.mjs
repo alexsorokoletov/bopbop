@@ -8,30 +8,37 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CDPBrowser, connectCDP } from '../../src/cdp/browser.ts';
 import { CDPConnection } from '../../src/cdp/connection.ts';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { WebSocketServer } from 'ws';
 import { until } from '../helpers/overlay.mjs';
 
 const SRC = new URL('../../src/', import.meta.url);
 
-/** Runs node with a fake adb that logs its calls, and returns the log after the process ended. Port 9 (discard):
- *  nothing answers, so bopbop waits for Chrome until it is stopped. slow: seconds that `adb forward` takes.
- *  failFirst: the error of the first `forward --remove`. */
-async function adbCalls(args, { slow = 0, signal, failFirst } = {}) {
+const MADE = /forward --no-rebind tcp:(\d+) /;
+
+/** Runs node with a fake adb that logs its calls, and returns the log after the process ended. Nothing answers on the
+ *  forwarded port, so bopbop waits for Chrome until it is stopped. slow: seconds that `adb forward` takes.
+ *  failForward: its error. failFirst: the error of the first `forward --remove`. onForward: called with the port. */
+async function adbCalls(args, { slow = 0, signal, failForward, failFirst, onForward } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'bbm-adb-'));
   try {
     const adb = join(dir, 'adb');
     const log = join(dir, 'log');
     const fail = failFirst ? `case "$*" in *--remove*) [ -e '${log}.1' ] || { touch '${log}.1'; echo "${failFirst}" >&2; exit 1; };; esac\n` : '';
-    await writeFile(adb, `#!/bin/sh\necho "$@" >> '${log}'\ncase "$*" in *tcp:0*) sleep ${slow}; echo 9;; esac\n${fail}`);
+    await writeFile(
+      adb,
+      `#!/bin/sh\necho "$@" >> '${log}'\ncase "$*" in *--no-rebind*) sleep ${slow}; ${failForward ? `echo "${failForward}" >&2; exit 1` : ':'};; esac\n${fail}`,
+    );
     await chmod(adb, 0o755);
     const env = { ...process.env, BBM_ADB: adb, BBM_ANDROID_SERIAL: 'S1', SRC: SRC.href };
     const child = spawn(process.execPath, args, { env, stdio: 'ignore' });
     const ended = new Promise((r) => child.once('exit', r));
     const calls = async () => (await readFile(log, 'utf8').catch(() => '')).trim().split('\n');
-    if (signal) {
-      await until(async () => (await calls()).some((l) => /tcp:0/.test(l)), 5000);
-      child.kill(signal);
+    if (signal || onForward) {
+      await until(async () => (await calls()).some((l) => MADE.test(l)), 5000);
+      onForward?.(Number((await calls()).join('\n').match(MADE)[1]));
+      if (signal) child.kill(signal);
     }
     await ended;
     return await calls();
@@ -48,8 +55,8 @@ const exitAfter = (ms) => [
 ];
 /** The forward was made, and removed after that. */
 function assertRemoved(calls) {
-  const made = calls.findIndex((l) => /forward tcp:0/.test(l));
-  assert.ok(made >= 0 && calls.indexOf('-s S1 forward --remove tcp:9') > made, calls.join('\n'));
+  const made = calls.findIndex((l) => MADE.test(l));
+  assert.ok(made >= 0 && calls.indexOf(`-s S1 forward --remove tcp:${calls[made].match(MADE)[1]}`) > made, calls.join('\n'));
 }
 const posix = { skip: process.platform === 'win32' };
 
@@ -76,9 +83,35 @@ test('a removal that failed is tried again at the exit', posix, async () => {
 test('a phone that is gone took its forwards with it: no second try', posix, async () => {
   assert.equal(removals(await adbCalls(failsToConnect, { failFirst: "error: device 'S1' not found" })), 1);
 });
+test('a forward that adb made but did not confirm is removed', posix, async () => {
+  assertRemoved(await adbCalls(failsToConnect, { slow: 7 })); // longer than bopbop waits
+  assertRemoved(await adbCalls(failsToConnect, { failForward: 'error: protocol fault' }));
+});
+test('a port that another program took first is not removed', posix, async () => {
+  assert.equal(removals(await adbCalls(failsToConnect, { failForward: 'error: cannot bind listener: Address already in use' })), 0);
+  assert.equal(removals(await adbCalls(failsToConnect, { failForward: 'error: cannot rebind existing socket' })), 0);
+});
+const doctor = [fileURLToPath(new URL('server.ts', SRC)), 'doctor', '--browser', 'android'];
+test('the doctor ends when Chrome stops answering after the connection', { ...posix, timeout: 20000 }, async () => {
+  let server;
+  const onForward = (port) => {
+    server = createHttpServer((_, res) => res.end(JSON.stringify({ webSocketDebuggerUrl: `ws://127.0.0.1:${port}` }))).listen(port, '127.0.0.1');
+    new WebSocketServer({ server }).on('connection', (ws) =>
+      ws.on('message', (raw) => {
+        const { id, method } = JSON.parse(raw);
+        if (method !== 'Browser.getVersion') ws.send(JSON.stringify({ id, result: { targetInfos: [] } }));
+      }),
+    );
+  };
+  try {
+    assertRemoved(await adbCalls(doctor, { onForward }));
+  } finally {
+    server?.close();
+    server?.closeAllConnections();
+  }
+});
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
   test(`the doctor stopped by ${signal} removes the port forward`, posix, async () => {
-    const doctor = [fileURLToPath(new URL('server.ts', SRC)), 'doctor', '--browser', 'android'];
     assertRemoved(await adbCalls(doctor, { signal }));
   });
 
