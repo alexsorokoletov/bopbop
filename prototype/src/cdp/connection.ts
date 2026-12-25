@@ -142,7 +142,8 @@ export class CDPSession {
   }
 }
 
-export function webSocketTransport(url: string): Promise<Transport> {
+/** signal: gives up and closes, also after the open. The browser may not answer the close, so it counts as closed at once. */
+export function webSocketTransport(url: string, signal?: AbortSignal): Promise<Transport> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
     const msgCbs: ((raw: Json) => void)[] = [],
@@ -159,8 +160,14 @@ export function webSocketTransport(url: string): Promise<Transport> {
     ws.addEventListener('message', (e) => {
       for (const cb of msgCbs) cb(e.data);
     });
-    ws.addEventListener('close', () => {
-      for (const cb of closeCbs) cb();
+    const closed = () => {
+      for (const cb of closeCbs.splice(0)) cb();
+    };
+    ws.addEventListener('close', closed);
+    signal?.addEventListener('abort', () => {
+      reject(signal.reason);
+      ws.close();
+      closed();
     });
   });
 }

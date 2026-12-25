@@ -6,8 +6,10 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CDPBrowser } from '../../src/cdp/browser.ts';
+import { CDPBrowser, connectCDP } from '../../src/cdp/browser.ts';
 import { CDPConnection } from '../../src/cdp/connection.ts';
+import { createServer } from 'node:net';
+import { WebSocketServer } from 'ws';
 import { until } from '../helpers/overlay.mjs';
 
 const SRC = new URL('../../src/', import.meta.url);
@@ -109,4 +111,34 @@ test('close() also closes a tab whose creation is not confirmed yet', async () =
   await browser.close();
   assert.deepEqual(closed, ['t9']);
   assert.equal(await opening, 't9');
+});
+
+test('a browser that stops answering while we connect fails the connection', { timeout: 5000 }, async () => {
+  const mute = createServer(() => {}).listen(0, '127.0.0.1'); // no WebSocket handshake
+  const silent = new WebSocketServer({ port: 0, host: '127.0.0.1' }); // a handshake, then no answer to a command
+  const dropped = new Promise((r) => silent.on('connection', (ws) => ws.on('close', r)));
+  await until(() => mute.address() && silent.address(), 1000, 10);
+  try {
+    for (const server of [mute, silent])
+      await assert.rejects(connectCDP(`ws://127.0.0.1:${server.address().port}`, { timeoutMs: 200 }), /did not finish connecting/);
+    await dropped; // and does not leave it open
+  } finally {
+    mute.close();
+    silent.close();
+  }
+});
+
+test('popups opened while disconnected join the session in any order, and no tab of the user does', async () => {
+  const page = (targetId, openerId) => ({ targetId, openerId, type: 'page', url: 'about:blank', title: '' });
+  const targetInfos = [page('c', 'b'), page('b', 'a'), page('a', 'root'), page('userPopup', 'user'), page('user'), page('root')];
+  let deliver;
+  const conn = new CDPConnection({
+    send: (raw) => setImmediate(() => deliver(JSON.stringify({ id: JSON.parse(raw).id, result: { targetInfos } }))),
+    onMessage: (cb) => (deliver = cb),
+    onClose: () => {},
+    close: () => {},
+  });
+  const browser = new CDPBrowser(conn, { own: new Set(['root']) });
+  await browser.init();
+  assert.deepEqual(new Set(browser.targets.keys()), new Set(['root', 'a', 'b', 'c']));
 });

@@ -65,7 +65,7 @@ export async function connectAndroid(device: AndroidDevice = {}, own = new Set<s
     }));
   try {
     const wsUrl = await waitForChrome(`http://127.0.0.1:${port}`);
-    const browser = await connectCDP(wsUrl, { own, onClose: drop });
+    const browser = await connectCDP(wsUrl, { own, onClose: drop, timeoutMs: CONNECT_MS });
     browser.touch = true;
     browser.localFiles = false;
     browser.conn.on('close', () => void drop()); // the connection dropped without close()

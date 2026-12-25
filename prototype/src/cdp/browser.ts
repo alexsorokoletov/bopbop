@@ -84,7 +84,12 @@ export class CDPBrowser {
     });
     await this.conn.send('Target.setDiscoverTargets', { discover: true });
     const { targetInfos } = await this.conn.send('Target.getTargets');
-    for (const t of targetInfos as TargetInfo[]) if (this.#accepts(t)) this.targets.set(t.targetId, t);
+    // a popup can be listed before the tab that opened it: look again until no more are found
+    let found: number;
+    do {
+      found = this.targets.size;
+      for (const t of targetInfos as TargetInfo[]) if (this.#accepts(t)) this.targets.set(t.targetId, t);
+    } while (this.targets.size > found);
     for (const id of this.#own ?? []) if (!this.targets.has(id)) this.#own!.delete(id); // closed while we were not connected
   }
 
@@ -270,10 +275,18 @@ export async function debuggerUrl(endpoint: string, timeoutMs = 10_000): Promise
   return ((await res.json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl;
 }
 
-/** Connect to a running browser: http://host:port or ws://... */
-export async function connectCDP(endpoint: string, { own, onClose }: { own?: Set<string>; onClose?: () => unknown } = {}) {
+/** Connect to a running browser: http://host:port or ws://... timeoutMs: for the connection and its first commands. */
+export async function connectCDP(endpoint: string, { own, onClose, timeoutMs }: { own?: Set<string>; onClose?: () => unknown; timeoutMs?: number } = {}) {
   const wsUrl = endpoint.startsWith('http') ? await debuggerUrl(endpoint) : endpoint;
-  const browser = new CDPBrowser(new CDPConnection(await webSocketTransport(wsUrl)), { own, onClose });
-  await browser.init();
-  return browser;
+  const giveUp = new AbortController();
+  const timer = timeoutMs && setTimeout(() => giveUp.abort(new Error('the browser did not finish connecting')), timeoutMs);
+  try {
+    const browser = new CDPBrowser(new CDPConnection(await webSocketTransport(wsUrl, giveUp.signal)), { own, onClose });
+    await browser.init();
+    return browser;
+  } catch (e) {
+    throw giveUp.signal.aborted ? giveUp.signal.reason : e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
