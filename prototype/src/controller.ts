@@ -90,6 +90,7 @@ const lineKey = (line: string) =>
 const ALTERNATIVE = /,\s*(?=css=|text=|role=|(?:f\d+)?e\d+\b)/;
 const isLocator = (v: string) => /^(text|css|role)=/.test(v) || /\s>>\s/.test(v) || ALTERNATIVE.test(v);
 const REF_FIELDS = ['click', 'type', 'hover', 'select', 'check', 'uncheck', 'upload', 'drag', 'to', 'ref', 'scroll'] as const;
+const UNCONFIRMED_CLICK = '⚠ click sent but not confirmed; take a new snapshot to check the page state';
 
 /** One act step (the STEP schema in server.ts); exactly one action key is set. */
 export interface Step {
@@ -772,8 +773,8 @@ export class Controller {
           await tab.settle({ max: 3000 });
           tab.events.push(`switched to new tab ${p.sid}`);
         }
-        // a step that changed nothing is not a plain success
-        log.push(note?.startsWith('⚠ no effect') ? `${i + 1}. ${label} ${note}` : `${i + 1}. ${label} ✓${note ? ' ' + note : ''}`);
+        const uncertain = note.startsWith('⚠ no effect') || note.startsWith(UNCONFIRMED_CLICK);
+        log.push(uncertain ? `${i + 1}. ${label} ${note}` : `${i + 1}. ${label} ✓${note ? ' ' + note : ''}`);
       } catch (e: any) {
         if (ran && (await closed(1000))) {
           log.push(`${i + 1}. ${label} ✓`);
@@ -927,6 +928,7 @@ export class Controller {
     const plain = !st.button && !st.count && !st.modifiers;
     const before = plain ? await this.#effect(tab, fid) : null; // document-level: does not touch (or heal) the ref
     const p = await tab.click(ref, { button: st.button, count: st.count, modifiers: mods(st.modifiers) });
+    if (p.unconfirmed) return UNCONFIRMED_CLICK;
     const notes = [p.healed && '(ref re-resolved)', p.covered && `⚠ point covered by ${p.covered}`];
     // Only form-submission controls: a toggle (an editor's Bold) can change state without changing the DOM.
     if (before && p.submits && !(await this.#changed(tab, fid, before))) {
