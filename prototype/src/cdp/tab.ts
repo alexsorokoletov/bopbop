@@ -1038,13 +1038,14 @@ export class Tab {
       return p;
     }
     // In a child frame, the browser can send the press to an outer frame while the hit-test data of a frame
-    // in another process is not ready yet (just after a load): check that the element got it, else retry once.
+    // in another process is not ready yet (just after a load): report a desktop miss without repeating the click.
     // A phone drops a tap while it animates a new tab: retry that too.
     for (let attempt = 0; ; attempt++) {
       await this.call(p.fid, 'armHit', [ref]).catch(() => null);
       await this.mouseClick(p.x, p.y, opts);
       this.overlay?.click(this);
       const missed = this.touch ? await this.#tapMissed(p, ref) : (await this.call(p.fid, 'hitResult', [ref]).catch(() => null)) === false;
+      if (!this.touch && missed) return { ...p, unconfirmed: true };
       if (!missed || attempt > 0) return p;
       await sleep(100);
       p = await this.point(ref);

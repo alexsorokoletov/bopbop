@@ -1,6 +1,3 @@
-// Clicks inside child frames: the point is measured again until stable, a target that went away fails the
-// click, and a press that did not reach the element (hit-test data of other-process frames can lag a fresh
-// load) is retried once.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Tab } from '../../src/cdp/tab.ts';
@@ -33,21 +30,27 @@ test('a frame element that is gone on the second measure fails the click (no cli
   assert.deepEqual(sent, []);
 });
 
-test('a press in a frame that missed the element is retried once', async () => {
-  let checks = 0;
-  const { tab, sent } = tabWithChild(async (fid, fn) => {
-    if (fn === 'point') return { x: 5, y: 5 };
-    if (fn === 'hitResult') return checks++ > 0;
-    return true;
+for (const [hit, unconfirmed] of [
+  [false, true],
+  [null, false],
+]) {
+  test(`a frame click with hit result ${hit} is not repeated, unconfirmed=${unconfirmed}`, async () => {
+    const { tab, sent } = tabWithChild(async (fid, fn) => {
+      if (fn === 'point') return { x: 5, y: 5 };
+      if (fn === 'hitResult') return hit;
+      return true;
+    });
+    const result = await tab.click('f1e1');
+    assert.deepEqual(sent, ['mouseMoved', 'mousePressed', 'mouseReleased']);
+    assert.equal(result.unconfirmed === true, unconfirmed);
   });
-  await tab.click('f1e1');
-  assert.deepEqual(sent, ['mouseMoved', 'mousePressed', 'mouseReleased', 'mouseMoved', 'mousePressed', 'mouseReleased']);
-});
+}
 
 test('a press in a frame that hit the element is not repeated', async () => {
   const { tab, sent } = tabWithChild(async (fid, fn) => (fn === 'point' ? { x: 5, y: 5 } : true));
-  await tab.click('f1e1');
+  const result = await tab.click('f1e1');
   assert.deepEqual(sent, ['mouseMoved', 'mousePressed', 'mouseReleased']);
+  assert.notEqual(result.unconfirmed, true);
 });
 
 // A phone: the touch events go to the document under the finger, which is not always the one that is watched.
