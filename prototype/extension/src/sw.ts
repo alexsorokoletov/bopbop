@@ -73,6 +73,7 @@ class Session {
   label: string;
   project = ''; // Bbm.setLabel: the server's folder name, shown to the user next to the title
   instance = ''; // the server process on this slot: the same after a reconnect, another for a new server
+  saysUse = false; // the server reports the agent's activity (Bbm.used); an older one does not: then any command counts
   lastUsed = 0; // the agent's last command to a tab (0 = none yet)
   color: GroupColor;
   lastAgentInput: number;
@@ -286,6 +287,8 @@ class Session {
       case 'Target.setDiscoverTargets':
         this.discover = !!params.discover;
         return {};
+      case 'Bbm.used':
+        return {};
       case 'Bbm.requestTab':
         return this.requestTab(String(params.match || ''), String(params.reason || ''));
       case 'Bbm.configure':
@@ -430,7 +433,8 @@ class Session {
     try {
       let result;
       if (/^(Input\.|Runtime\.(evaluate|callFunctionOn))/.test(method)) this.lastAgentInput = Date.now();
-      if (sessionId || method === 'Target.createTarget') noteUse(this);
+      if (method === 'Bbm.used') this.saysUse = true;
+      if (method === 'Bbm.used' || method === 'Target.createTarget' || (sessionId && !this.saysUse)) noteUse(this);
       if (!sessionId) result = await this.browserCommand(method, params);
       else {
         const tabId = this.tabOf(sessionId);
@@ -537,6 +541,7 @@ class Session {
   async end() {
     dropRequests((r) => r.slot === this.slot);
     this.lastUsed = 0;
+    this.saysUse = false;
     this.project = ''; // the next server on this slot is another one
     for (const tabId of this.attached) chrome.debugger.detach({ tabId }).catch(() => {});
     this.attached.clear();

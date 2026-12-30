@@ -492,6 +492,7 @@ export class Controller {
     const ent = this.tabs.get(sid);
     if (!ent) throw new Error(`no tab ${sid}; use tabs list`);
     this.#refuseRejected(sid, ent.targetId);
+    this.#noteUse();
     if (!ent.tab) {
       // One attach for all callers: two Tabs on one session would both answer its dialogs. It is not part of any one
       // call, so the deadline of the first caller does not fail the others.
@@ -499,17 +500,28 @@ export class Controller {
         ent.opening = undefined;
       });
       await ent.opening;
+      this.#refuseRejected(sid, ent.targetId); // it may have moved meanwhile
     }
-    if (!ent.tab) throw new Error('Target closed while attaching');
+    if (!ent.tab || this.tabs.get(sid) !== ent) throw new Error('Target closed while attaching');
     if (ent.tab.resumePending) {
       // refs work at once, also in cross-origin frames. What happened meanwhile (a dialog, a navigation) goes to the
       // agent with this result: the tool's own events start empty.
       const before = ent.tab.events.length;
       await ent.tab.resume();
+      this.#refuseRejected(sid, ent.targetId);
       const meanwhile = ent.tab.events.splice(before);
       if (meanwhile.length) this.notice = [this.notice, `while idle: ${meanwhile.join('; ')}`].filter(Boolean).join('\n');
     }
     return ent.tab;
+  }
+
+  // The extension's menu puts the agent that works now first. Said here, once a second at most: the raw commands also
+  // carry background work (the overlay's heartbeat, Fetch answers).
+  #usedAt = 0;
+  #noteUse() {
+    if (this.browser.mode !== 'extension' || Date.now() - this.#usedAt < 1000) return;
+    this.#usedAt = Date.now();
+    this.browser.conn.send('Bbm.used').catch(() => {}); // an older extension counts the commands itself
   }
 
   openTimeoutMs = 20_000;
@@ -525,7 +537,12 @@ export class Controller {
         }),
       ]);
     } catch (e) {
-      attempt.tab?.dispose(); // its listeners must not answer next to the next attempt's
+      if (attempt.tab) {
+        attempt.tab.dispose(); // its listeners must not answer next to the next attempt's
+        // Nobody answers its Fetch interception now: let go, or the page's requests stay paused. At most 1 s.
+        const release = this.browser.mode === 'extension' ? this.browser.detach(ent.targetId) : attempt.tab.root.send('Fetch.disable');
+        await Promise.race([release.catch(() => {}), new Promise((r) => setTimeout(r, 1000).unref())]);
+      }
       throw e;
     } finally {
       attempt.over = true;
@@ -547,7 +564,16 @@ export class Controller {
     // this Chrome does not keep script worlds across a release: each release would reset the refs
     tab.onWorldsLost = () => (this.idleDetachMs = 0);
     await tab.init();
-    if (!attempt.over) ent.tab = tab;
+    if (attempt.over) return;
+    // Fetch interception guards the next navigations: one that ended before it was on shows in the tab's address.
+    if (this.allow && this.browser.mode === 'extension') {
+      const { currentIndex, entries } = await tab.root.send('Page.getNavigationHistory');
+      const url: string = entries[currentIndex]?.url ?? '';
+      if (/^https?:/.test(url) && !this.allow(url)) this.#reject(ent.targetId);
+      this.#refuseRejected(sid, ent.targetId);
+      if (attempt.over) return;
+    }
+    ent.tab = tab;
   }
 
   /** Re-attach a tab whose debugger session was dropped; returns the new Tab with a fresh snapshot. */

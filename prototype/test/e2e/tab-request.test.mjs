@@ -389,6 +389,17 @@ test('the menu puts the agent that works now first, also within a minute', async
   assert.ok(await until(async () => (await first()) === 'share:0', 3000));
   await c2.tabLine(s2);
   assert.ok(await until(async () => (await first()) === 'share:1', 3000));
+  // background work of an agent that stopped (the overlay's heartbeat) does not count
+  const idle = await c1.tab(s1);
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.ok(await until(async () => (await first()) === 'share:0', 3000));
+  await c2.tabLine(s2);
+  assert.ok(await until(async () => (await first()) === 'share:1', 3000));
+  for (let i = 0; i < 5; i++) {
+    await idle.root.send('Runtime.evaluate', { expression: '1' });
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  assert.equal(await first(), 'share:1');
 });
 
 test('a tab shared before the server has a controller goes through the allowlist and is announced', async () => {
@@ -419,6 +430,49 @@ test('a tab shared before the server has a controller goes through the allowlist
   assert.ok(await until(() => sw(`chrome.tabs.get(${bad}).then((t) => t.groupId === -1)`)), 'given back, still open');
   assert.match(await late.listTabs(), /early-good/);
   assert.notEqual(await sw(`chrome.tabs.get(${good}).then((t) => t.groupId)`), -1, 'the allowed tab stays shared');
+  // a tab that leaves the allowed site while it attaches is not handed out
+  const outside = `${srv.base}/listing-cards/?moved-out`;
+  const allowed = `${srv.base.replace('127.0.0.1', 'localhost')}/listing-cards/`;
+  const { attach } = b2;
+  const s1 = await late.newTab(`${allowed}?attach-1`);
+  const e1 = late.tabs.get(s1);
+  e1.tab.dispose();
+  e1.tab = null;
+  await b2.conn.send('Target.detachFromTarget', { targetId: e1.targetId });
+  b2.attach = async (id) => {
+    await sw(`chrome.tabs.update(${id}, { url: ${JSON.stringify(outside)} })`);
+    await until(() => sw(`chrome.tabs.get(${id}).then((t) => t.url.includes('moved-out'), () => true)`));
+    return attach.call(b2, id);
+  };
+  await assert.rejects(late.tab(s1), /outside the allowlist|not an agent tab|No tab with|no tab/i);
+  b2.attach = attach;
+  // the same when no event told us: the page's own address is checked after the attach
+  const s2 = await late.newTab(`${allowed}?attach-2`);
+  const e2 = late.tabs.get(s2);
+  e2.tab.dispose();
+  e2.tab = null;
+  const { conn } = b2;
+  const send = conn.send;
+  conn.send = (method, ...rest) =>
+    method === 'Page.getNavigationHistory' ? Promise.resolve({ currentIndex: 0, entries: [{ url: outside }] }) : send.call(conn, method, ...rest);
+  await assert.rejects(late.tab(s2), /outside the allowlist/);
+  conn.send = send;
+  // an attach that times out lets go of the page: its requests are not left paused
+  const s3 = await late.newTab(`${allowed}?attach-3`);
+  const e3 = late.tabs.get(s3);
+  e3.tab.dispose();
+  e3.tab = null;
+  await b2.detach(e3.targetId);
+  conn.send = (method, ...rest) => (method === 'Page.getNavigationHistory' ? new Promise(() => {}) : send.call(conn, method, ...rest)); // after Fetch.enable
+  late.openTimeoutMs = 700;
+  await assert.rejects(late.tab(s3), /did not answer/);
+  conn.send = send;
+  late.openTimeoutMs = 20_000;
+  await sw(`chrome.tabs.update(${e3.targetId}, { url: ${JSON.stringify(`${allowed}?loads-again`)} })`);
+  assert.ok(
+    await until(() => sw(`chrome.tabs.get(${e3.targetId}).then((t) => t.status === 'complete' && t.url.includes('loads-again'))`), 5000),
+    'the page loads',
+  );
   await closeTab(bad);
   await closeTab(good);
 });
