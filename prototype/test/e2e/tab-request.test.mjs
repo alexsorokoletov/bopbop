@@ -2,6 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
 import { startServer } from '../../../fixtures/server.mjs';
 import { startRelay } from '../../src/relay.ts';
 import { Controller } from '../../src/controller.ts';
@@ -196,6 +197,23 @@ test('an agent cannot open or drive the extension pages: it cannot answer its ow
   await closeTab(tab);
 });
 
+test('relative and malformed URLs do not reach the extension pages', async () => {
+  for (const url of ['popup.html', '/options.html', '//popup.html', ['popup.html'], { a: 1 }])
+    await assert.rejects(b1.conn.send('Target.createTarget', { url }), /blocked|invalid/i, JSON.stringify(url));
+  await assert.rejects(b1.conn.send('Target.createTarget', { url: ['popup.html'], newWindow: true }), /blocked|invalid/i);
+});
+
+test('a tab with an extension page in its history is refused: the agent could go back to it', async () => {
+  const id = await sw(`chrome.tabs.create({ url: 'options.html', active: false }).then((t) => t.id)`);
+  await until(() => sw(`chrome.tabs.get(${id}).then((t) => t.status === 'complete')`));
+  await sw(`chrome.tabs.update(${id}, { url: ${JSON.stringify(srv.base + '/listing-cards/?history')} })`);
+  await until(() => sw(`chrome.tabs.get(${id}).then((t) => t.status === 'complete' && t.url.includes('?history'))`));
+  await sw(`chrome.tabs.get(${id}).then((t) => globalThis.bbmMenu.click('share:0', t))`);
+  await assert.rejects(b1.conn.send('Target.attachToTarget', { targetId: String(id), flatten: true }), /extension page/);
+  assert.equal(await sw(`chrome.debugger.getTargets().then((ts) => ts.find((t) => t.tabId === ${id}).attached)`), false);
+  await closeTab(id);
+});
+
 test('popup.html in a tab is not the popup: it gets no requests', async () => {
   await c1.requestTab('no-such-site.example');
   const { targetId } = await chromium.conn.send('Target.createTarget', { url: `chrome-extension://${chromium.extensionId}/popup.html` });
@@ -204,6 +222,70 @@ test('popup.html in a tab is not the popup: it gets no requests', async () => {
   const { result } = await chromium.conn.send('Runtime.evaluate', { expression: 'document.body.innerText', returnByValue: true }, sessionId);
   assert.doesNotMatch(result.value, /Agent:KIM/);
   await chromium.conn.send('Target.closeTarget', { targetId });
+});
+
+const clickShare = (r) => sw(`globalThis.bbmNotificationButton(${JSON.stringify(r.id)}, 0)`);
+
+test('a tab already on its way to another site is not shared', async () => {
+  const tab = await userTab('/listing-cards/?leaving');
+  await c1.requestTab('listing-cards');
+  const [r] = await requests();
+  const slow = createServer(() => {}); // never answers: the navigation stays pending
+  await new Promise((res) => slow.listen(0, '127.0.0.1', res));
+  await sw(`chrome.tabs.update(${tab}, { url: 'http://localhost:${slow.address().port}/' })`);
+  assert.ok(await until(() => sw(`chrome.tabs.get(${tab}).then((t) => !!t.pendingUrl && t.url.includes('?leaving'))`)), 'pending');
+  await clickShare(r);
+  assert.doesNotMatch(await c1.listTabs(), /\?leaving|localhost/);
+  await closeTab(tab);
+  slow.closeAllConnections();
+  slow.close();
+});
+
+test('an expired request shares nothing, even before the cleanup ran', async () => {
+  const tab = await userTab('/listing-cards/?expired');
+  await c1.requestTab('listing-cards');
+  const [r] = await requests();
+  await sw('globalThis.bbmAgeRequests(11 * 60_000)');
+  await clickShare(r);
+  assert.doesNotMatch(await c1.listTabs(), /\?expired/);
+  await closeTab(tab);
+});
+
+test('sharing by right-click answers the matching request, not another one', async () => {
+  const tab = await userTab('/listing-cards/?menu');
+  const other = await userTab('/login-form/?menu-other');
+  const share = (id) => sw(`chrome.tabs.get(${id}).then((t) => globalThis.bbmMenu.click('share:0', t))`);
+  await c1.requestTab('listing-cards');
+  await share(other);
+  assert.equal((await requests()).length, 1);
+  await share(tab);
+  assert.equal((await requests()).length, 0);
+  assert.equal(await badge(), '');
+  await closeTab(tab);
+  await closeTab(other);
+});
+
+test('while a request waits, a shared tab says right-click to stop sharing: the icon opens the popup then', async () => {
+  const tab = await userTab('/listing-cards/?tip');
+  await sw(`chrome.tabs.get(${tab}).then((t) => globalThis.bbmMenu.click('share:0', t))`);
+  const title = () => sw(`chrome.action.getTitle({ tabId: ${tab} })`);
+  assert.match(await title(), /Click to stop sharing/);
+  await c2.requestTab('no-such-site.example');
+  assert.ok(await until(async () => /Right-click the page to stop sharing/.test(await title())), await title());
+  await sw('globalThis.bbmExpireRequests(Date.now() + 11 * 60_000)');
+  await closeTab(tab);
+});
+
+test('a request belongs to one server: another server on the same slot with the same name does not get it', async () => {
+  await c1.requestTab('no-such-site.example');
+  await sw(
+    `chrome.storage.session.get('tabRequests').then(({ tabRequests }) => chrome.storage.session.set({ tabRequests: tabRequests.map((r) => ({ ...r, instance: 'gone' })) }))`,
+  );
+  await sw('globalThis.bbmReloadRequests()');
+  const p = await openPopup();
+  assert.match(await p.text(), /not connected/);
+  await p.close();
+  await sw('globalThis.bbmExpireRequests(Date.now() + 11 * 60_000)');
 });
 
 test('menu lines name the folder and the idle time, most recently used agent first', async () => {
@@ -231,4 +313,37 @@ test('a rename keeps the request under the new name; a disconnect removes it', a
   await p.close();
   await b2.close();
   assert.equal(await until(async () => !(await requests()).some((r) => r.agent === 'Agent:HOME')), true, JSON.stringify(await requests()));
+});
+
+test('after a real service-worker restart the user can still answer, before the agent makes another call', async () => {
+  const tab = await userTab('/listing-cards/?restarted');
+  await c1.requestTab('listing-cards');
+  const find = async () =>
+    (await chromium.conn.send('Target.getTargets')).targetInfos.find(
+      (t) => t.type === 'service_worker' && t.url === `chrome-extension://${chromium.extensionId}/sw.js`,
+    );
+  const old = await find();
+  await sw('globalThis.beforeRestart = true');
+  await chromium.conn.send('Target.closeTarget', { targetId: old.targetId });
+  await until(async () => (await find())?.targetId !== old.targetId);
+  // a message from an extension page starts the worker again
+  const { targetId } = await chromium.conn.send('Target.createTarget', { url: `chrome-extension://${chromium.extensionId}/popup.html` });
+  const fresh = await until(find);
+  const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId: fresh.targetId, flatten: true });
+  sw = async (expression) => (await chromium.conn.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)).result?.value;
+  await chromium.conn.send('Target.closeTarget', { targetId });
+  assert.equal(await sw('globalThis.beforeRestart ?? null'), null, 'a new worker');
+  assert.ok(await until(async () => (await requests())?.length === 1), 'the request is back');
+  assert.equal(await badge(), '1');
+  assert.ok(
+    await until(async () => (await sw('globalThis.bbmMenu.items()')).some((i) => i.title.includes('Agent:KIM · xmas-show')), 15000),
+    'reconnected as KIM',
+  );
+  const p = await openPopup();
+  assert.equal(await p.click('Agent:KIM', 'Share'), true, await p.text());
+  assert.ok(
+    await until(() => sw(`chrome.tabs.get(${tab}).then((t) => t.groupId !== -1 && chrome.tabGroups.get(t.groupId)).then((g) => g?.title === 'Agent:KIM')`)),
+  );
+  assert.equal((await requests()).length, 0);
+  await p.close();
 });

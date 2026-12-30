@@ -6,7 +6,7 @@
 // the secret never crosses the wire. The extension runs no command before the server has proved itself, so a rogue
 // local process listening on the port cannot drive the browser.
 import { WebSocketServer, type WebSocket } from 'ws';
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -53,6 +53,7 @@ export class RelayServer {
   #current: CDPBrowser | null = null;
   #waiters = new Set<(b: CDPBrowser) => void>();
   #pairings = 0;
+  #instance = randomUUID(); // tells the extension that a reconnect is the same server
   #log: (m: string) => void;
 
   private constructor(wss: WebSocketServer, port: number, log: (m: string) => void) {
@@ -166,7 +167,7 @@ export class RelayServer {
       this.#current = null; // browser() now waits for the new link, not the closing one
       old.conn.close();
     }
-    ws.send(JSON.stringify({ type: 'ready' }));
+    ws.send(JSON.stringify({ type: 'ready', instance: this.#instance }));
     await this.#paired(ws, build);
   }
 

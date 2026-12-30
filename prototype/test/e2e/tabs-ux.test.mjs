@@ -360,7 +360,13 @@ test('the agent asks for a tab: the user gets a notification with Share; the age
   await c.setLabel('ASK');
   const asked = await c.requestTab('listing-cards', 'to read the prices');
   const none = await c.requestTab('no-such-site.example');
-  assert.match(asked, /Right-click the listing-cards page → Share this tab with Agent:ASK\. Or click the bopbop icon in Chrome → Share\./);
+  assert.match(asked, /Right-click the listing-cards page → Share this tab with Agent:ASK\. Or, while the bopbop icon shows a number, click it → Share\./);
+  // an older extension has no popup: a click on its icon would share the current tab at once
+  const { conn } = c.browser;
+  const send = conn.send;
+  conn.send = async (method, ...rest) => (method === 'Bbm.requestTab' ? {} : send.call(conn, method, ...rest));
+  assert.doesNotMatch(await c.requestTab('listing-cards'), /icon/);
+  conn.send = send;
   // the same answer whether or not a tab matches: the agent does not learn which tabs are open
   assert.equal(asked.replaceAll('listing-cards', 'X'), none.replaceAll('no-such-site.example', 'X'));
   assert.doesNotMatch(await c.listTabs(), /\?asked/);

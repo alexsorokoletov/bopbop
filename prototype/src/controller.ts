@@ -577,8 +577,8 @@ export class Controller {
     if (!m) throw new Error('request needs match=<site or part of the URL>, e.g. match=search.google.com');
     if (!this.label)
       throw new Error('first name your tab group for your task, so the user knows who asks: tabs action=label label=<1-5 letters, digits or emoji>');
-    await this.browser.conn.send('Bbm.requestTab', { match: m, reason: reason?.trim() || '' });
-    return `asked. Tell the user: "Right-click the ${m} page → Share this tab with Agent:${this.label}. Or click the bopbop icon in Chrome → Share."
+    const { popup } = await this.browser.conn.send('Bbm.requestTab', { match: m, reason: reason?.trim() || '' });
+    return `asked. Tell the user: "Right-click the ${m} page → Share this tab with Agent:${this.label}.${popup ? ' Or, while the bopbop icon shows a number, click it → Share.' : ''}"
 If they share it, a later result says "the user shared tab tN". You cannot see their other tabs.`;
   }
 
