@@ -42,7 +42,8 @@ export class ControllerSource {
       this.#opts = { ...this.#opts, label, color };
     };
     if (this.#lost) {
-      c.notice = RECONNECT_NOTICE;
+      const shares = c.notice.split('\n').filter((l) => l.startsWith('the user shared'));
+      c.notice = [RECONNECT_NOTICE, ...shares].join('\n');
       this.#lost = false;
     }
     this.#controller = c;

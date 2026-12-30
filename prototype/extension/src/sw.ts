@@ -186,6 +186,7 @@ class Session {
   // After a worker restart the server names itself only with the agent's next call. A request that waits for the user
   // knows the name already.
   restoreIdentity() {
+    this.lastUsed ||= lastUsed[this.instance] ?? 0;
     dropRequests((r) => r.slot === this.slot && r.instance !== this.instance);
     const r = [...requests.values()].find((x) => x.slot === this.slot);
     if (!r || this.label) return;
@@ -226,8 +227,11 @@ class Session {
     match = clean(match, 100).toLowerCase();
     if (!match) throw new Error('match is required');
     reason = clean(reason, 120);
+    const { instance } = this;
     await requestsLoaded;
     const tab = await matchingTab(match);
+    if (!this.live || this.instance !== instance) throw new Error('the agent left'); // while we looked
+    noteUse(this);
     const message = tab
       ? `Share "${clean(tab.title || '', 80)}" (${new URL(tab.url!).hostname})?${reason ? `\nAgent says: ${reason}` : ''}`
       : `Open a tab you want to share, then right-click the page and choose "Share this tab with ${this.title}".\nAgent says: ${reason ? `${reason} ` : ''}(site: ${match})`;
@@ -310,7 +314,6 @@ class Session {
           throw e;
         }
         await requestsLoaded;
-        this.lastUsed ||= lastUsed[this.title] ?? 0; // known from before a service-worker restart
         // the name in a waiting request follows a rename
         for (const r of requests.values()) if (r.slot === this.slot && r.instance === this.instance) Object.assign(r, { agent: this.title, color: this.color });
         requestsChanged();
@@ -372,6 +375,7 @@ class Session {
       }
       case 'Target.attachToTarget': {
         const tabId = this.own(params.targetId);
+        const link = this.ws;
         const { url, pendingUrl } = await chrome.tabs.get(tabId);
         refuseExtensionUrl(url, pendingUrl);
         // Always attach: our 'attached' set can lag behind a detach Chrome has not reported yet.
@@ -393,9 +397,11 @@ class Session {
           await refuseExtensionHistory(tabId);
           const now = await chrome.tabs.get(tabId); // it may have moved during the check
           refuseExtensionUrl(now.url, now.pendingUrl);
+          if (this.ws !== link || !this.agentTabs.has(tabId)) throw new Error('the tab was taken back');
         } catch (e) {
           this.attached.delete(tabId);
-          await chrome.debugger.detach({ tabId }).catch(() => {});
+          // another agent may have the tab by now, with the same debugger
+          if (!sessions.some((s) => s.attached.has(tabId))) await chrome.debugger.detach({ tabId }).catch(() => {});
           throw e;
         }
         this.attached.add(tabId);
@@ -784,12 +790,13 @@ function idleText(since: number) {
   if (min < 60) return `idle ${min} min`;
   return min < 48 * 60 ? `idle ${Math.floor(min / 60)} h` : `idle ${Math.floor(min / 1440)} d`;
 }
-// Last use by agent title, kept in storage.session for the next service worker (written at most once a minute per agent).
+// Last use by server instance, kept in storage.session for the next service worker (written at most once a minute per agent).
 let lastUsed: Record<string, number> = {};
 function noteUse(s: Session) {
   s.lastUsed = Date.now();
-  if (s.lastUsed - (lastUsed[s.title] ?? 0) < 60_000) return;
-  lastUsed[s.title] = s.lastUsed;
+  if (s.lastUsed - (lastUsed[s.instance] ?? 0) < 60_000) return;
+  lastUsed[s.instance] = s.lastUsed;
+  for (const [k, t] of Object.entries(lastUsed)) if (s.lastUsed - t > 7 * DAY) delete lastUsed[k];
   void chrome.storage.session.set({ lastUsed }).catch(() => {});
   void refreshMenu();
 }
@@ -941,8 +948,11 @@ async function requestButton(id: string, index: number) {
   await requestsLoaded;
   const r = requests.get(id);
   if (!r) return;
-  if (index === 0) await shareRequested(r, r.tabId, r.origin);
-  else dropRequests((x) => x.id === id);
+  if (index === 0) {
+    // the click may have started this worker: give the server a moment to connect again
+    for (const t0 = Date.now(); !requester(r) && requests.has(id) && Date.now() - t0 < 10_000;) await new Promise((res) => setTimeout(res, 100));
+    if (!(await shareRequested(r, r.tabId, r.origin)) && requests.has(id)) await notificationClick(id); // the popup says why
+  } else dropRequests((x) => x.id === id);
 }
 chrome.notifications.onButtonClicked.addListener((id, index) => void requestButton(id, index));
 chrome.notifications.onClicked.addListener((id) => void notificationClick(id));
@@ -1010,7 +1020,7 @@ Object.assign(globalThis, {
     return (requestsLoaded = loadRequests());
   },
   bbmLastUsed: (times: number[]) => {
-    times.forEach((t, i) => (sessions[i].lastUsed = lastUsed[sessions[i].title] = t));
+    times.forEach((t, i) => (sessions[i].lastUsed = lastUsed[sessions[i].instance] = t));
     return refreshMenu();
   },
   bbmNotificationButton: requestButton,
@@ -1073,7 +1083,9 @@ async function connectAll() {
     await chrome.storage.session.set({ lastSweep: Date.now() });
   }
   const lastInWindow = sessions.reduce((m, s) => (s.ready ? Math.max(m, s.slot) : m), -1) + 2;
-  for (const s of sessions) if (s.slot <= lastInWindow) void s.connect(+port, token);
+  await requestsLoaded;
+  const asked = new Set([...requests.values()].map((r) => r.slot)); // after a worker restart: the user may answer now
+  for (const s of sessions) if (s.slot <= lastInWindow || asked.has(s.slot)) void s.connect(+port, token);
   if (sweepCursor <= lastInWindow) sweepCursor = lastInWindow + 1; // the window is tried anyway
   if (sweepCursor < SLOTS) void sessions[sweepCursor++].connect(+port, token);
 }

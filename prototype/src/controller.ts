@@ -309,20 +309,8 @@ export class Controller {
       this.#download({ id: guid, state: state === 'completed' ? 'complete' : 'interrupted', bytes: receivedBytes, path: filePath });
     });
     browser.onTabCreated((t: TargetInfo) => {
-      if (t.shared && this.allow && !this.allow(t.url)) {
-        // the allowlist holds for the user's tabs too: give it back (the extension ungroups it, never closes it)
-        this.browser.closeTab(t.targetId).catch(() => {});
-        this.notice = [this.notice, `the user shared a tab outside the allowlist (BBM_ALLOW): ${t.url.slice(0, 100)}; given back`].join('\n').trim();
-        return;
-      }
+      if (t.shared) return this.#userShared(t);
       const sid = this.#register(t.targetId);
-      if (t.shared) {
-        // the user gave us one of their tabs: we never close it
-        this.shared.add(t.targetId);
-        this.notice = [this.notice, `the user shared tab ${sid} ${JSON.stringify(t.title.slice(0, 60))} ${t.url.slice(0, 100)}`].filter(Boolean).join('\n');
-        if (this.allow) this.tab(sid).catch(() => {}); // attach now: Fetch interception guards its next navigations
-        return;
-      }
       // With an allowlist, attach at once so Fetch interception covers the popup's first navigation.
       if (this.allow) {
         if (!this.allow(t.url) && t.url) this.browser.closeTab(t.targetId).catch(() => {});
@@ -352,6 +340,23 @@ export class Controller {
       this.#openers.delete(sid);
       if (this.current === sid) this.current = opener && this.tabs.has(opener) ? opener : this.#previous();
     });
+  }
+
+  // The user gave us one of their tabs: we never close it.
+  #userShared(t: TargetInfo) {
+    if (this.allow && !this.allow(t.url)) {
+      // the allowlist holds for the user's tabs too: give it back (the extension ungroups it, never closes it)
+      this.browser.closeTab(t.targetId).catch(() => {});
+      this.#shareNotice(`the user shared a tab outside the allowlist (BBM_ALLOW): ${t.url.slice(0, 100)}; given back`);
+      return;
+    }
+    const sid = this.#register(t.targetId);
+    this.shared.add(t.targetId);
+    this.#shareNotice(`the user shared tab ${sid} ${JSON.stringify(t.title.slice(0, 60))} ${t.url.slice(0, 100)}`);
+    if (this.allow) this.tab(sid).catch(() => {}); // attach now: Fetch interception guards its next navigations
+  }
+  #shareNotice(line: string) {
+    this.notice = [this.notice, line].filter(Boolean).join('\n');
   }
 
   get current() {
@@ -459,7 +464,11 @@ export class Controller {
     if (this.browser.mode !== 'extension')
       await this.browser.conn?.send('Browser.setDownloadBehavior', { behavior: 'default', eventsEnabled: true }).catch(() => {});
     // No tab is opened here: the first navigate (or tabs new) opens one at its URL, so no empty tab is left behind.
-    for (const t of this.browser.listTabs()) this.#register(t.targetId);
+    // The user may have shared a tab while no controller listened (a reconnect): same rules as in onTabCreated.
+    for (const t of this.browser.listTabs()) {
+      if (!t.shared) this.#register(t.targetId);
+      else if (!this.shared.has(t.targetId)) this.#userShared(t);
+    }
     if (this.tabs.size) this.current = [...this.tabs.keys()][0];
   }
 

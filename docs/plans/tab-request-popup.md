@@ -33,6 +33,8 @@ An overlay in the page, a separate window, MCP elicitation, Firefox (it has no t
 - The relay refuses extension pages: an agent cannot open, attach to or command a `chrome-extension:` page. Without this, an agent could open `popup.html` in its own tab and click Share itself, or run script in `options.html` (this second hole was there before this change).
 - The same guard reads URLs as Chrome does (relative ones too), and refuses a tab with an extension page in its history.
 - A request belongs to one server process (a random id in the relay's `ready` message), so another server on the same slot does not get the tab.
+- A tab shared while the server has no controller (a reconnect) goes through `BBM_ALLOW` like any other shared tab.
+- A tab taken back while the debugger attaches is released.
 - `popup.html` opened in a tab gets no requests: only the real popup does.
 - Share checks again that the tab is on the origin the popup showed and still matches the request.
 - The agent still gets the same reply whether or not a tab matches.
