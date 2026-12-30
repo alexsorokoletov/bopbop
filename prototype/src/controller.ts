@@ -7,7 +7,7 @@ import { tmpdir, homedir } from 'node:os';
 import { sep, join, basename, extname } from 'node:path';
 import { Tab, type Allow, type Deny, type Snapshot, type SnapshotOpts, type WaitOpts, type ScreenshotOpts } from './cdp/tab.ts';
 import type { CDPBrowser, TargetInfo } from './cdp/browser.ts';
-import type { Json } from './cdp/connection.ts';
+import type { CDPSession, Json } from './cdp/connection.ts';
 import { capText, diffLines } from './format.ts';
 import { checkCall, callExpired, callsRunning, outsideCall } from './call.ts';
 import { checkColor, checkLabel, defaultLabel, type GroupColor } from './label.ts';
@@ -16,6 +16,7 @@ import { DEVICES, NETWORKS } from './emulation.ts';
 import { showCookies, redact, kb, formatNetwork, saveHar, type NetworkOptions } from './network.ts';
 import { actionLabel, type Overlay } from './overlay.ts';
 
+type OpenAttempt = { over: boolean; tab?: Tab; session?: CDPSession };
 const LABEL_REMINDER = 'your tab group is Agent:';
 
 /** Origin allowlist matcher; null = allow all. Fails closed on unparsable URLs. */
@@ -324,10 +325,11 @@ export class Controller {
       }
     });
     browser.onTabChanged((t: TargetInfo) => {
-      // Attached tabs are guarded by Fetch interception; only unattached ones are closed here.
+      // Attached tabs are guarded by Fetch interception too, but a navigation that was under way when it came on gets past it.
       const sid = this.byTarget.get(t.targetId);
       const ent = sid && this.tabs.get(sid);
-      if (this.allow && ent && !ent.tab && t.url && !this.allow(t.url) && !t.url.startsWith('chrome-error://')) this.#reject(t.targetId);
+      if (!ent || !this.#outside(t.url)) return;
+      if (!ent.tab || this.browser.mode === 'extension') this.#reject(t.targetId);
     });
     browser.onTabDestroyed((targetId: string) => {
       this.#rejected.delete(targetId);
@@ -356,6 +358,12 @@ export class Controller {
     this.shared.add(t.targetId);
     this.#addNotice(`the user shared tab ${sid} ${JSON.stringify(t.title.slice(0, 60))} ${t.url.slice(0, 100)}`);
     if (this.allow) this.tab(sid).catch(() => {}); // attach now: Fetch interception guards its next navigations
+  }
+  // A page the allowlist does not name. Error pages are none; in extension mode Chrome's own pages (new tab) are none
+  // either: Chrome keeps the debugger off them. Over plain CDP they can be controlled, so there they count.
+  #outside(url?: string) {
+    const own = this.browser.mode === 'extension' ? /^(chrome-error|chrome|about):/ : /^chrome-error:/;
+    return !!this.allow && !!url && !own.test(url) && !this.allow(url);
   }
   #reject(targetId: string) {
     this.#rejected.add(targetId); // hidden at once, also if closing fails
@@ -527,7 +535,7 @@ export class Controller {
   openTimeoutMs = 20_000;
   // Bounded: a browser that never answers must not block every later call for this tab.
   async #open(sid: string, ent: { targetId: string; tab: Tab | null }) {
-    const attempt: { over: boolean; tab?: Tab } = { over: false };
+    const attempt: OpenAttempt = { over: false };
     let timer: NodeJS.Timeout | undefined;
     try {
       await Promise.race([
@@ -537,12 +545,10 @@ export class Controller {
         }),
       ]);
     } catch (e) {
-      if (attempt.tab) {
-        attempt.tab.dispose(); // its listeners must not answer next to the next attempt's
-        // Nobody answers its Fetch interception now: let go, or the page's requests stay paused. At most 1 s.
-        const release = this.browser.mode === 'extension' ? this.browser.detach(ent.targetId) : attempt.tab.root.send('Fetch.disable');
-        await Promise.race([release.catch(() => {}), new Promise((r) => setTimeout(r, 1000).unref())]);
-      }
+      attempt.over = true; // before the cleanup waits: a late answer must not publish this tab
+      attempt.tab?.dispose(); // its listeners must not answer next to the next attempt's
+      // Nobody answers its interception or its paused child frames now: let go of the page. At most 1 s.
+      if (attempt.session) await Promise.race([this.#letGo(ent.targetId, attempt.session), new Promise((r) => setTimeout(r, 1000).unref())]);
       throw e;
     } finally {
       attempt.over = true;
@@ -550,14 +556,25 @@ export class Controller {
     }
   }
 
-  async #attachTab(sid: string, ent: { targetId: string; tab: Tab | null }, attempt: { over: boolean; tab?: Tab }) {
+  async #letGo(targetId: string, session: CDPSession) {
+    const gone =
+      this.browser.mode === 'extension' ? this.browser.detach(targetId) : this.browser.conn.send('Target.detachFromTarget', { sessionId: session.id });
+    await gone.catch(() => {});
+  }
+
+  async #attachTab(sid: string, ent: { targetId: string; tab: Tab | null; opening?: Promise<void> }, attempt: OpenAttempt) {
     const session = await this.browser.attach(ent.targetId).catch((e: Error) => {
       // The user (or the page) moved the tab to a page Chrome keeps from debuggers: chrome://, the New Tab page.
       if (!/Cannot access a chrome:\/\//.test(e.message)) throw e;
       const url = this.browser.targets.get(ent.targetId)?.url || 'chrome://';
       throw new Error(`tab ${sid} shows the browser page ${url}: navigate it to a web page or pick another tab (tabs list, tab=)`, { cause: e });
     });
-    if (attempt.over) return;
+    if (attempt.over) {
+      // Too late. In extension mode a tab has one debugger: a newer attempt may be using it.
+      if (this.browser.mode !== 'extension' || !(ent.tab || ent.opening)) await this.#letGo(ent.targetId, session);
+      return;
+    }
+    attempt.session = session;
     const tab = new Tab(this.browser, ent.targetId, session, { allow: this.allow, deny: this.deny });
     attempt.tab = tab;
     tab.overlay = this.overlay;
@@ -569,7 +586,7 @@ export class Controller {
     if (this.allow && this.browser.mode === 'extension') {
       const { currentIndex, entries } = await tab.root.send('Page.getNavigationHistory');
       const url: string = entries[currentIndex]?.url ?? '';
-      if (/^https?:/.test(url) && !this.allow(url)) this.#reject(ent.targetId);
+      if (this.#outside(url)) this.#reject(ent.targetId);
       this.#refuseRejected(sid, ent.targetId);
       if (attempt.over) return;
     }

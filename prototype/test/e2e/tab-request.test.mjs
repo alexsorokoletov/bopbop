@@ -466,6 +466,29 @@ test('a tab shared before the server has a controller goes through the allowlist
   conn.send = (method, ...rest) => (method === 'Page.getNavigationHistory' ? new Promise(() => {}) : send.call(conn, method, ...rest)); // after Fetch.enable
   late.openTimeoutMs = 700;
   await assert.rejects(late.tab(s3), /did not answer/);
+  // the answer comes while the timed-out attach is cleaned up: the disposed tab (no guards) is not handed out
+  const { detach } = b2;
+  conn.send = async (method, ...rest) => {
+    if (method === 'Page.getNavigationHistory') await new Promise((r) => setTimeout(r, 900));
+    return send.call(conn, method, ...rest);
+  };
+  b2.detach = async (id) => {
+    await new Promise((r) => setTimeout(r, 600));
+    return detach.call(b2, id);
+  };
+  await assert.rejects(late.tab(s3), /did not answer/);
+  b2.detach = detach;
+  assert.equal(e3.tab, null);
+  // an attach that succeeds only after the timeout is let go too: no infobar stays
+  conn.send = send;
+  b2.attach = async (id) => {
+    await new Promise((r) => setTimeout(r, 1000));
+    return attach.call(b2, id);
+  };
+  await assert.rejects(late.tab(s3), /did not answer/);
+  b2.attach = attach;
+  await new Promise((r) => setTimeout(r, 900));
+  assert.equal(await sw(`chrome.debugger.getTargets().then((ts) => ts.find((t) => t.tabId === ${e3.targetId}).attached)`), false);
   conn.send = send;
   late.openTimeoutMs = 20_000;
   await sw(`chrome.tabs.update(${e3.targetId}, { url: ${JSON.stringify(`${allowed}?loads-again`)} })`);

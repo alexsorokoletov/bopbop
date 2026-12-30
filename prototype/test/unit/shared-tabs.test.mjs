@@ -61,3 +61,19 @@ test('an unattached tab that moves outside the allowlist is not attached or list
   assert.deepEqual(b.attached, []);
   assert.equal(await c.listTabs(), '');
 });
+
+test('an attached tab that lands outside the allowlist anyway is rejected; browser and error pages are not', async () => {
+  const b = fakeBrowser();
+  b.mode = 'extension';
+  b.conn = { on() {}, send: async () => ({}) };
+  const c = new Controller(b, { allow: ['http://127.0.0.1:1'] });
+  b.created({ targetId: '1', type: 'page', url: 'http://127.0.0.1:1/', title: 'Fine' });
+  await new Promise((r) => setTimeout(r, 10));
+  const sid = c.byTarget.get('1');
+  c.tabs.get(sid).tab = { resumePending: false, dispose() {} }; // attached
+  for (const url of ['chrome-error://chromewebdata/', 'chrome://newtab/', 'about:blank']) b.changed({ targetId: '1', type: 'page', url, title: '' });
+  assert.deepEqual(b.closed, []);
+  b.changed({ targetId: '1', type: 'page', url: 'https://bank.example/', title: 'Bank' });
+  assert.deepEqual(b.closed, ['1']);
+  await assert.rejects(c.tab(sid), /outside the allowlist/);
+});
