@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>bopbop: tab requests</title>
+<style>
+:root{color-scheme:light dark;--line:light-dark(#d5d8de,#44484f);--soft:light-dark(#50565f,#b4bac4)}
+body{font:14px/1.4 system-ui;margin:0;width:340px;background:light-dark(#fff,#1f2125);color:light-dark(#17191c,#f0f2f5)}
+.request{padding:14px 16px}.request+.request{border-top:1px solid var(--line)}
+h1{font-size:14px;margin:0 0 8px}p{margin:0 0 8px;overflow-wrap:anywhere}
+.tab{border:1px solid var(--line);border-radius:8px;padding:8px 10px}.tab b{display:block}
+.soft{color:var(--soft);font-weight:400}
+.buttons{display:flex;gap:8px;margin-top:12px}
+button{font:inherit;padding:6px 14px;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit;cursor:pointer}
+button.share{background:#17683a;border-color:#17683a;color:#fff;font-weight:600}
+button:focus-visible{outline:2px solid #4c8dff;outline-offset:2px}
+</style>
+<main id="list"></main>
+<script type="module" src="popup.js"></script>
+</html>

@@ -277,6 +277,7 @@ export class Controller {
     // The relay port's slot (9333 = 0); a pinned port outside the slots uses its last two digits.
     const fromBase = (browser.port ?? DEFAULT_PORT) - DEFAULT_PORT;
     const slot = fromBase >= 0 && fromBase < SLOTS ? fromBase : Math.max(0, ((browser.port ?? 0) % 100) - 1);
+    this.project = basename(project || process.cwd());
     this.defaultLabel = defaultLabel(project || process.cwd(), slot);
     this.label = label ? checkLabel(label) : '';
     this.color = color;
@@ -428,6 +429,7 @@ export class Controller {
     return sid;
   }
 
+  project: string; // folder name, shown to the user next to the label
   defaultLabel: string;
   label: string; // set by the agent (or BBM_LABEL); '' = defaultLabel
   color: GroupColor;
@@ -568,13 +570,16 @@ export class Controller {
 
   /** Extension mode: name this session's tab group "Agent:<label>" (1-5 letters, digits or emoji) and color it.
    *  '' restores the default name; a color alone keeps the name, a name alone keeps the color. */
-  /** Ask the user to share one of their tabs (extension mode): they get a notification with Share. */
+  /** Ask the user to share one of their tabs (extension mode): a badge and popup on the bopbop icon, and a notification. */
   async requestTab(match?: string, reason?: string) {
     if (this.browser.mode !== 'extension') throw new Error('tab requests work only in extension mode (BBM_MODE=extension)');
     const m = match?.trim();
     if (!m) throw new Error('request needs match=<site or part of the URL>, e.g. match=search.google.com');
+    if (!this.label)
+      throw new Error('first name your tab group for your task, so the user knows who asks: tabs action=label label=<1-5 letters, digits or emoji>');
     await this.browser.conn.send('Bbm.requestTab', { match: m, reason: reason?.trim() || '' });
-    return `asked the user to share a tab on "${m}". If they do, a later result says "the user shared tab tN". You cannot see their other tabs.`;
+    return `asked. Tell the user: "Right-click the ${m} page → Share this tab with Agent:${this.label}. Or click the bopbop icon in Chrome → Share."
+If they share it, a later result says "the user shared tab tN". You cannot see their other tabs.`;
   }
 
   async setLabel(label?: string, color?: string) {
@@ -601,7 +606,7 @@ export class Controller {
 
   async #applyLabel(label: string, color: GroupColor) {
     try {
-      return await this.browser.conn.send('Bbm.setLabel', { label, color });
+      return await this.browser.conn.send('Bbm.setLabel', { label, color, project: this.project });
     } catch (e: any) {
       if (String(e.message).includes('Bbm.setLabel is not supported by the extension relay')) {
         throw new Error(`${OUTDATED_EXTENSION} (it does not support tab group labels)`, { cause: e });

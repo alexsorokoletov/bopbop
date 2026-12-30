@@ -1,0 +1,198 @@
+// Tab requests the user can find: the toolbar badge and popup, and menu lines that say which agent is which.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { startServer } from '../../../fixtures/server.mjs';
+import { startRelay } from '../../src/relay.ts';
+import { Controller } from '../../src/controller.ts';
+import { launchWithExtension } from '../helpers/extension.mjs';
+
+const PORT = 9540;
+let srv, chromium, b1, b2, c1, c2, sw;
+const token = randomBytes(16).toString('hex');
+before(async () => {
+  srv = await startServer({ port: 0 });
+  const relays = [startRelay({ port: PORT, token, timeoutMs: 30000 }), startRelay({ port: PORT + 1, token, timeoutMs: 30000 })];
+  chromium = await launchWithExtension({ token, port: PORT });
+  sw = chromium.swEval;
+  [b1, b2] = await Promise.all(relays);
+  c1 = new Controller(b1, { front: false, project: '/work/xmas-show', label: 'KIM' });
+  c2 = new Controller(b2, { front: false, project: '/work/real-estate', label: '3161' });
+  await c1.init();
+  await c2.init();
+});
+after(async () => {
+  await b1?.close().catch(() => {});
+  await b2?.close().catch(() => {});
+  await chromium?.close();
+  await srv?.close();
+});
+
+async function until(fn, ms = 8000) {
+  for (const t0 = Date.now(); Date.now() - t0 < ms;) {
+    const v = await fn();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return fn();
+}
+const badge = (tabId) => sw(`chrome.action.getBadgeText(${tabId ? `{ tabId: ${tabId} }` : '{}'})`);
+const popupPage = () => sw('chrome.action.getPopup({})');
+const requests = () => sw('globalThis.bbmRequests()');
+async function userTab(path, base = srv.base) {
+  const id = await sw(`chrome.tabs.create({ url: ${JSON.stringify(base + path)}, active: false }).then((t) => t.id)`);
+  await until(() => sw(`chrome.tabs.get(${id}).then((t) => t.status === 'complete')`));
+  return id;
+}
+const closeTab = (id) => sw(`chrome.tabs.remove(${id}).catch(() => {})`);
+// The popup page in a tab: the same page and messages as the real popup.
+async function openPopup() {
+  const { targetId } = await chromium.conn.send('Target.createTarget', { url: `chrome-extension://${chromium.extensionId}/popup.html` });
+  const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId, flatten: true });
+  const run = async (expression) =>
+    (await chromium.conn.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)).result?.value;
+  await until(() => run('document.body?.dataset.ready === "1"'));
+  return {
+    text: () => run('document.body.innerText'),
+    // click a button of the request of one agent
+    click: (agent, name) =>
+      run(
+        `(() => { const card = [...document.querySelectorAll('.request')].find((e) => e.innerText.includes(${JSON.stringify(agent)})); const b = card && [...card.querySelectorAll('button')].find((x) => x.textContent === ${JSON.stringify(name)}); b?.click(); return !!b; })()`,
+      ),
+    close: () => chromium.conn.send('Target.closeTarget', { targetId }).catch(() => {}),
+  };
+}
+
+test('two agents ask at once: the badge counts them, the popup shows both, each gets its own answer', async () => {
+  assert.equal(await badge(), '');
+  assert.equal(await popupPage(), '');
+  const tab = await userTab('/listing-cards/?two');
+  await c1.requestTab('listing-cards', 'to read the prices');
+  await c2.requestTab('no-such-site.example');
+  assert.equal(await until(async () => (await badge()) === '2'), true, await badge());
+  assert.match(await popupPage(), /popup\.html$/);
+  const p = await openPopup();
+  const text = await p.text();
+  for (const re of [/Agent:KIM/, /xmas-show/, /Listing cards/, /to read the prices/, /Agent:3161/, /real-estate/, /no-such-site\.example/])
+    assert.match(text, re);
+  assert.equal(await p.click('Agent:3161', 'Share'), false, 'no Share without a matching tab');
+  assert.equal(await p.click('Agent:3161', 'Not now'), true);
+  assert.equal(await until(async () => (await badge()) === '1'), true);
+  assert.equal(await p.click('Agent:KIM', 'Share'), true);
+  assert.ok(await until(async () => (await c1.listTabs()).includes('?two')), await c1.listTabs());
+  assert.doesNotMatch(await c2.listTabs(), /\?two/);
+  assert.equal(await popupPage(), ''); // no request: the icon works as before
+  assert.equal(await badge(tab), 'AI');
+  assert.match(await sw(`chrome.action.getTitle({ tabId: ${tab} })`), /Agent:KIM/);
+  await p.close();
+  await closeTab(tab);
+});
+
+test('a waiting request also shows on a shared tab, which then gets its AI badge back', async () => {
+  const tab = await userTab('/listing-cards/?shared');
+  await sw(`chrome.tabs.get(${tab}).then((t) => globalThis.bbmMenu.click('share:0', t))`);
+  assert.equal(await until(async () => (await badge(tab)) === 'AI'), true);
+  await c2.requestTab('no-such-site.example');
+  assert.equal(await until(async () => (await badge(tab)) === '1'), true, await badge(tab));
+  const [r] = await requests();
+  await sw(`globalThis.bbmNotificationButton(${JSON.stringify(r.id)}, 1)`);
+  assert.equal(await until(async () => (await badge(tab)) === 'AI'), true, await badge(tab));
+  await closeTab(tab);
+});
+
+test('Share appears once a matching tab is open', async () => {
+  await c1.requestTab('listing-cards/?later');
+  let p = await openPopup();
+  assert.equal(await p.click('Agent:KIM', 'Share'), false);
+  await p.close();
+  const tab = await userTab('/listing-cards/?later');
+  p = await openPopup();
+  assert.equal(await p.click('Agent:KIM', 'Share'), true);
+  assert.ok(await until(async () => (await c1.listTabs()).includes('?later')), await c1.listTabs());
+  await p.close();
+  await closeTab(tab);
+});
+
+test('a tab that moved to another site after the popup opened is not shared', async () => {
+  const tab = await userTab('/listing-cards/?moved');
+  await c1.requestTab('listing-cards');
+  const p = await openPopup();
+  await sw(`chrome.tabs.update(${tab}, { url: ${JSON.stringify(srv.base.replace('127.0.0.1', 'localhost') + '/listing-cards/?moved')} })`);
+  assert.ok(await until(() => sw(`chrome.tabs.get(${tab}).then((t) => t.status === 'complete' && t.url.includes('localhost'))`)));
+  assert.equal(await p.click('Agent:KIM', 'Share'), true);
+  await new Promise((r) => setTimeout(r, 700));
+  assert.doesNotMatch(await c1.listTabs(), /\?moved/);
+  assert.equal((await requests()).length, 1, 'the request still waits');
+  await p.close();
+  await closeTab(tab);
+});
+
+test('a request survives a closed notification and a service-worker restart, and ends after 10 minutes', async () => {
+  await c1.requestTab('no-such-site.example', 'still here');
+  const [{ id }] = await requests();
+  await sw(`chrome.notifications.clear(${JSON.stringify(id)})`);
+  await sw('globalThis.bbmReloadRequests()'); // memory gone, storage.session stays
+  assert.deepEqual(
+    (await requests()).map((r) => r.id),
+    [id],
+  );
+  assert.equal(await badge(), '1');
+  await sw('globalThis.bbmExpireRequests(Date.now() + 9 * 60_000)');
+  assert.equal((await requests()).length, 1);
+  await sw('globalThis.bbmExpireRequests(Date.now() + 11 * 60_000)');
+  assert.equal((await requests()).length, 0);
+  assert.equal(await badge(), '');
+  assert.equal(await popupPage(), '');
+});
+
+test('only the popup page may answer a request', async () => {
+  await c1.requestTab('no-such-site.example');
+  const { targetId } = await chromium.conn.send('Target.createTarget', { url: `chrome-extension://${chromium.extensionId}/options.html` });
+  const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId, flatten: true });
+  await until(
+    async () =>
+      (
+        await chromium.conn.send(
+          'Runtime.evaluate',
+          { expression: 'document.readyState === "complete" && !!chrome.runtime?.id', returnByValue: true },
+          sessionId,
+        )
+      ).result.value,
+  );
+  const [{ id }] = await requests();
+  await chromium.conn.send(
+    'Runtime.evaluate',
+    { expression: `chrome.runtime.sendMessage({ type: 'answer', id: ${JSON.stringify(id)} }).catch(() => {})` },
+    sessionId,
+  );
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await requests()).length, 1);
+  await chromium.conn.send('Target.closeTarget', { targetId });
+});
+
+test('menu lines name the folder and the idle time, most recently used agent first', async () => {
+  const lines = async () => (await sw('globalThis.bbmMenu.items()')).filter((i) => i.id.startsWith('share:')).map((i) => i.title);
+  const now = Date.now();
+  await sw(`globalThis.bbmLastUsed([${now - 50 * 3600_000}, ${now - 3 * 3600_000}])`);
+  assert.deepEqual(await lines(), ['Share this tab with Agent:3161 · real-estate · idle 3 h', 'Share this tab with Agent:KIM · xmas-show · idle 2 d']);
+  await c1.newTab(`${srv.base}/login-form/?used`);
+  await sw('globalThis.bbmMenu.refresh()');
+  assert.deepEqual(await lines(), ['Share this tab with Agent:KIM · xmas-show', 'Share this tab with Agent:3161 · real-estate · idle 3 h']);
+});
+
+test('an older server sends no folder: the menu shows the name only', async () => {
+  await b1.conn.send('Bbm.setLabel', { label: 'OLD', color: 'purple' });
+  const titles = async () => (await sw('globalThis.bbmMenu.items()')).map((i) => i.title);
+  assert.ok(await until(async () => (await titles()).includes('Share this tab with Agent:OLD')), JSON.stringify(await titles()));
+  await c1.setLabel('KIM');
+});
+
+test('a rename keeps the request under the new name; a disconnect removes it', async () => {
+  await c2.requestTab('no-such-site.example');
+  await c2.setLabel('HOME');
+  const p = await openPopup();
+  assert.match(await p.text(), /Agent:HOME/);
+  await p.close();
+  await b2.close();
+  assert.equal(await until(async () => !(await requests()).some((r) => r.agent === 'Agent:HOME')), true, JSON.stringify(await requests()));
+});

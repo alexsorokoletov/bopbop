@@ -16,7 +16,7 @@ const out = resolve(arg('--out') ?? join(root, 'dist', 'extension'));
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-for (const f of ['manifest.json', 'options.html', 'icons']) cpSync(join(src, f), join(out, f), { recursive: true });
+for (const f of ['manifest.json', 'options.html', 'popup.html', 'icons']) cpSync(join(src, f), join(out, f), { recursive: true });
 // tsrs (the Rust port of the TypeScript 7 compiler) in its WebAssembly build: the native launcher picks its binary by
 // process.arch, and there is no darwin-x64 binary for a Node under Rosetta. The wasm build runs on any arch.
 // Its JS entry through our runtime: Windows cannot execute the node_modules/.bin shim directly.
