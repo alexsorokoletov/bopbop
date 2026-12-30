@@ -548,12 +548,19 @@ export class Controller {
       attempt.over = true; // before the cleanup waits: a late answer must not publish this tab
       attempt.tab?.dispose(); // its listeners must not answer next to the next attempt's
       // Nobody answers its interception or its paused child frames now: let go of the page. At most 1 s.
-      if (attempt.session) await Promise.race([this.#letGo(ent.targetId, attempt.session), new Promise((r) => setTimeout(r, 1000).unref())]);
+      if (attempt.session && this.#stillHolds(ent))
+        await Promise.race([this.#letGo(ent.targetId, attempt.session), new Promise((r) => setTimeout(r, 1000).unref())]);
       throw e;
     } finally {
       attempt.over = true;
       clearTimeout(timer);
     }
+  }
+
+  // In extension mode a Chrome tab has one debugger. Taken back and shared again, it has a new entry that may use it.
+  #stillHolds(ent: { targetId: string }) {
+    const now = this.tabs.get(this.byTarget.get(ent.targetId) ?? '');
+    return this.browser.mode !== 'extension' || !now || now === ent;
   }
 
   async #letGo(targetId: string, session: CDPSession) {
@@ -571,7 +578,7 @@ export class Controller {
     });
     if (attempt.over) {
       // Too late. In extension mode a tab has one debugger: a newer attempt may be using it.
-      if (this.browser.mode !== 'extension' || !(ent.tab || ent.opening)) await this.#letGo(ent.targetId, session);
+      if (this.#stillHolds(ent) && (this.browser.mode !== 'extension' || !(ent.tab || ent.opening))) await this.#letGo(ent.targetId, session);
       return;
     }
     attempt.session = session;
@@ -585,10 +592,10 @@ export class Controller {
     // Fetch interception guards the next navigations: one that ended before it was on shows in the tab's address.
     if (this.allow && this.browser.mode === 'extension') {
       const { currentIndex, entries } = await tab.root.send('Page.getNavigationHistory');
+      if (attempt.over) return; // a late answer: a newer attempt may have the tab, at another address
       const url: string = entries[currentIndex]?.url ?? '';
       if (this.#outside(url)) this.#reject(ent.targetId);
       this.#refuseRejected(sid, ent.targetId);
-      if (attempt.over) return;
     }
     ent.tab = tab;
   }

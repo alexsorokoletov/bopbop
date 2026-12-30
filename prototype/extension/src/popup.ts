@@ -8,9 +8,16 @@ function el(tag: string, text = '', className = '') {
   return e;
 }
 
+let shown = '';
+let timer: ReturnType<typeof setTimeout> | undefined;
 async function send(message: object) {
   const list = await chrome.runtime.sendMessage<object, PopupRequest[]>(message);
-  render(list ?? []);
+  const next = JSON.stringify(list ?? []);
+  if (next !== shown) render(list ?? []); // the same list stays as it is: no lost focus or click
+  shown = next;
+  // An agent that is connecting, or a site the user is opening: Share appears without opening the popup again.
+  clearTimeout(timer);
+  if (list?.some((r) => !r.connected || !r.tab)) timer = setTimeout(() => void send({ type: 'list' }), 1000);
   return list ?? [];
 }
 

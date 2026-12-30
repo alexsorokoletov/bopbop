@@ -123,6 +123,17 @@ test('Share appears once a matching tab is open', async () => {
   await closeTab(tab);
 });
 
+test('an open popup shows Share when the site opens or the server is back, without opening it again', async () => {
+  await c1.requestTab('listing-cards/?while-open');
+  const p = await openPopup();
+  assert.equal(await p.click('Agent:KIM', 'Share'), false);
+  const tab = await userTab('/listing-cards/?while-open');
+  assert.ok(await until(() => p.click('Agent:KIM', 'Share'), 4000), await p.text());
+  assert.ok(await until(async () => (await c1.listTabs()).includes('?while-open')));
+  await p.close();
+  await closeTab(tab);
+});
+
 test('a tab that moved to another site after the popup opened is not shared', async () => {
   const tab = await userTab('/listing-cards/?moved');
   await c1.requestTab('listing-cards');
@@ -402,6 +413,29 @@ test('the menu puts the agent that works now first, also within a minute', async
   assert.equal(await first(), 'share:1');
 });
 
+test('a tab taken back and shared again keeps its new debugger when the old attach times out', async () => {
+  const tab = await userTab('/listing-cards/?again');
+  const menu = (id) => sw(`chrome.tabs.get(${tab}).then((t) => globalThis.bbmMenu.click('${id}', t))`);
+  const sidOf = () => until(() => c1.byTarget.get(String(tab)));
+  await menu('share:0');
+  const { conn } = b1;
+  const send = conn.send;
+  conn.send = (method, ...rest) => (method === 'Page.getFrameTree' ? new Promise(() => {}) : send.call(conn, method, ...rest));
+  c1.openTimeoutMs = 1500;
+  const old = assert.rejects(c1.tab(await sidOf()), /did not answer|Target closed/);
+  await new Promise((r) => setTimeout(r, 300));
+  conn.send = send;
+  await menu('unshare');
+  await until(() => !c1.byTarget.has(String(tab)));
+  await menu('share:0');
+  const fresh = await c1.tab(await sidOf());
+  await old;
+  c1.openTimeoutMs = 20_000;
+  assert.equal(await sw(`chrome.debugger.getTargets().then((ts) => ts.find((t) => t.tabId === ${tab}).attached)`), true);
+  assert.equal(await fresh.evaluate('1 + 1'), '2');
+  await closeTab(tab);
+});
+
 test('a tab shared before the server has a controller goes through the allowlist and is announced', async () => {
   const bad = await userTab('/listing-cards/?early-bad');
   const good = await userTab('/listing-cards/?early-good', srv.base.replace('127.0.0.1', 'localhost'));
@@ -479,6 +513,20 @@ test('a tab shared before the server has a controller goes through the allowlist
   await assert.rejects(late.tab(s3), /did not answer/);
   b2.detach = detach;
   assert.equal(e3.tab, null);
+  // a late answer about an old address does not close a tab that a retry attached meanwhile
+  conn.send = async (method, ...rest) => {
+    if (method !== 'Page.getNavigationHistory') return send.call(conn, method, ...rest);
+    await new Promise((r) => setTimeout(r, 1200));
+    return { currentIndex: 0, entries: [{ url: outside }] };
+  };
+  await assert.rejects(late.tab(s3), /did not answer/);
+  conn.send = send;
+  await late.tab(s3);
+  await new Promise((r) => setTimeout(r, 900));
+  assert.equal((await late.tab(s3)).targetId, e3.targetId);
+  e3.tab.dispose();
+  e3.tab = null;
+  await b2.detach(e3.targetId);
   // an attach that succeeds only after the timeout is let go too: no infobar stays
   conn.send = send;
   b2.attach = async (id) => {
@@ -599,9 +647,9 @@ for (const how of ['popup', 'notification'])
     } else {
       assert.ok(await until(async () => (await requests())?.length === 1), 'the request is back');
       assert.equal(await badge(), '1');
-      assert.ok(await until(async () => (await sw('globalThis.bbmMenu.items()')).some((i) => i.title.includes('Agent:KIM · xmas-show')), 15000), 'back as KIM');
+      // opened at once, while the server still connects: Share appears in the open popup
       const p = await openPopup();
-      assert.equal(await p.click('Agent:KIM', 'Share'), true, await p.text());
+      assert.ok(await until(() => p.click('Agent:KIM', 'Share'), 15000), await p.text());
       await p.close();
     }
     assert.ok(
