@@ -313,12 +313,10 @@ export class Controller {
     });
     browser.onTabCreated((t: TargetInfo) => {
       if (t.shared) return this.#userShared(t);
+      if (this.allow && t.url && !this.allow(t.url)) return this.#reject(t.targetId); // before the agent gets a name for it
       const sid = this.#register(t.targetId);
       // With an allowlist, attach at once so Fetch interception covers the popup's first navigation.
-      if (this.allow) {
-        if (!this.allow(t.url) && t.url) this.#reject(t.targetId);
-        else this.tab(sid).catch(() => {});
-      }
+      if (this.allow) this.tab(sid).catch(() => {});
       const opener = t.openerId ? this.byTarget.get(t.openerId) : undefined;
       if (opener) {
         this.popups.push({ sid, opener });
@@ -329,8 +327,7 @@ export class Controller {
       // Attached tabs are guarded by Fetch interception; only unattached ones are closed here.
       const sid = this.byTarget.get(t.targetId);
       const ent = sid && this.tabs.get(sid);
-      if (this.allow && ent && !ent.tab && t.url && !this.allow(t.url) && !t.url.startsWith('chrome-error://'))
-        this.browser.closeTab(t.targetId).catch(() => {});
+      if (this.allow && ent && !ent.tab && t.url && !this.allow(t.url) && !t.url.startsWith('chrome-error://')) this.#reject(t.targetId);
     });
     browser.onTabDestroyed((targetId: string) => {
       this.#rejected.delete(targetId);
@@ -363,6 +360,9 @@ export class Controller {
   #reject(targetId: string) {
     this.#rejected.add(targetId); // hidden at once, also if closing fails
     this.browser.closeTab(targetId).catch(() => {});
+  }
+  #refuseRejected(sid: string, targetId: string) {
+    if (this.#rejected.has(targetId)) throw new Error(`tab ${sid} is outside the allowlist (BBM_ALLOW) and is being closed`);
   }
   #addNotice(line: string) {
     this.notice = [this.notice, line].filter(Boolean).join('\n');
@@ -491,6 +491,7 @@ export class Controller {
     if (sid == null) throw new Error('no tab open; use navigate or tabs new');
     const ent = this.tabs.get(sid);
     if (!ent) throw new Error(`no tab ${sid}; use tabs list`);
+    this.#refuseRejected(sid, ent.targetId);
     if (!ent.tab) {
       // One attach for all callers: two Tabs on one session would both answer its dialogs. It is not part of any one
       // call, so the deadline of the first caller does not fail the others.
@@ -688,6 +689,7 @@ If they share it, a later result says "the user shared tab tN". You cannot see t
 
   async selectTab(sid: string | undefined) {
     if (!sid || !this.tabs.has(sid)) throw new Error(`no tab ${sid}`);
+    this.#refuseRejected(sid, this.tabs.get(sid)!.targetId);
     this.#setCurrent(sid);
     await this.#front(sid);
     return sid;
