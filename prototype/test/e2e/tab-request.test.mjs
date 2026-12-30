@@ -380,6 +380,17 @@ test('a restored request makes the worker look for its server at once, on any sl
   await sw('globalThis.bbmExpireRequests(Date.now() + 11 * 60_000)');
 });
 
+test('the menu puts the agent that works now first, also within a minute', async () => {
+  const first = async () => (await sw('globalThis.bbmMenu.items()')).find((i) => i.id.startsWith('share:')).id;
+  const s1 = await c1.newTab(`${srv.base}/login-form/?turn-1`);
+  const s2 = await c2.newTab(`${srv.base}/login-form/?turn-2`);
+  assert.ok(await until(async () => (await first()) === 'share:1', 3000));
+  await c1.tabLine(s1);
+  assert.ok(await until(async () => (await first()) === 'share:0', 3000));
+  await c2.tabLine(s2);
+  assert.ok(await until(async () => (await first()) === 'share:1', 3000));
+});
+
 test('a tab shared before the server has a controller goes through the allowlist and is announced', async () => {
   const bad = await userTab('/listing-cards/?early-bad');
   const good = await userTab('/listing-cards/?early-good', srv.base.replace('127.0.0.1', 'localhost'));
@@ -412,6 +423,44 @@ test('a tab shared before the server has a controller goes through the allowlist
   await closeTab(good);
 });
 
+test('a tab that does not answer while it attaches fails that call only: the next one attaches again', async () => {
+  const sid = await c1.newTab(`${srv.base}/login-form/?hang`);
+  const ent = c1.tabs.get(sid);
+  ent.tab.dispose();
+  ent.tab = null;
+  const { attach } = b1;
+  c1.openTimeoutMs = 300;
+  b1.attach = () => new Promise(() => {}); // no reply, ever
+  await assert.rejects(c1.tab(sid), /did not answer/);
+  b1.attach = attach;
+  c1.openTimeoutMs = 20_000;
+  assert.match(await c1.tabLine(sid), /\?hang/);
+});
+
+test('a tab shared while the controller starts is still announced', async () => {
+  const tab = await userTab('/listing-cards/?while-init');
+  const { conn } = b1;
+  const send = conn.send;
+  conn.send = async (method, ...rest) => {
+    const r = await send.call(conn, method, ...rest);
+    if (method === 'Bbm.setLabel') await sw(`chrome.tabs.get(${tab}).then((t) => globalThis.bbmMenu.click('share:0', t))`);
+    return r;
+  };
+  const starting = new Controller(b1, { front: false, project: '/work/xmas-show' }); // no label: init adds a reminder
+  await starting.init();
+  conn.send = send;
+  const notice = starting.takeNotice();
+  assert.match(notice, /the user shared tab [^]*while-init/);
+  assert.match(notice, /name it for your task/);
+  // naming the group removes the reminder, not the news about the shared tab
+  starting.notice = notice;
+  await starting.setLabel('KIM');
+  assert.match(starting.notice, /while-init/);
+  assert.doesNotMatch(starting.notice, /name it for your task/);
+  await c1.setLabel('KIM');
+  await closeTab(tab);
+});
+
 test('a rename keeps the request under the new name; a disconnect removes it', async () => {
   await c2.requestTab('no-such-site.example');
   await sw(
@@ -434,6 +483,12 @@ test('a rename keeps the request under the new name; a disconnect removes it', a
   await new Promise((r) => setTimeout(r, 1200));
   await sw('void (chrome.tabs.query = globalThis.realQuery)');
   assert.deepEqual(await requests(), []);
+  // the next server on this slot is not shown with the old one's folder before it names itself
+  const next = await startRelay({ port: PORT + 1, token, timeoutMs: 15000, log: () => {} });
+  const line = async () => (await sw('globalThis.bbmMenu.items()')).find((i) => i.id === 'share:1')?.title;
+  assert.ok(await until(line), 'the new server is in the menu');
+  assert.doesNotMatch(await line(), /real-estate/);
+  await next.close();
 });
 
 for (const how of ['popup', 'notification'])

@@ -537,6 +537,7 @@ class Session {
   async end() {
     dropRequests((r) => r.slot === this.slot);
     this.lastUsed = 0;
+    this.project = ''; // the next server on this slot is another one
     for (const tabId of this.attached) chrome.debugger.detach({ tabId }).catch(() => {});
     this.attached.clear();
     this.childSession.clear();
@@ -798,7 +799,14 @@ function idleText(since: number) {
 }
 // Last use by server instance, kept in storage.session for the next service worker (written at most once a minute per agent).
 let lastUsed: Record<string, number> = {};
+let menuTimer: ReturnType<typeof setTimeout> | undefined;
 function noteUse(s: Session) {
+  // another agent was first in the menu: soon this one is (at most one rebuild a second)
+  if (sessions.some((x) => x !== s && x.live && x.lastUsed > s.lastUsed))
+    menuTimer ??= setTimeout(() => {
+      menuTimer = undefined;
+      void refreshMenu();
+    }, 1000);
   s.lastUsed = Date.now();
   if (s.lastUsed - (lastUsed[s.instance] ?? 0) < 60_000) return;
   lastUsed[s.instance] = s.lastUsed;

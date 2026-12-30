@@ -16,6 +16,8 @@ import { DEVICES, NETWORKS } from './emulation.ts';
 import { showCookies, redact, kb, formatNetwork, saveHar, type NetworkOptions } from './network.ts';
 import { actionLabel, type Overlay } from './overlay.ts';
 
+const LABEL_REMINDER = 'your tab group is Agent:';
+
 /** Origin allowlist matcher; null = allow all. Fails closed on unparsable URLs. */
 export function makeAllow(globs: string[] | null | undefined): Allow {
   if (!globs) return null;
@@ -349,20 +351,20 @@ export class Controller {
     if (this.allow && !this.allow(t.url)) {
       // the allowlist holds for the user's tabs too: give it back (the extension ungroups it, never closes it)
       this.#reject(t.targetId);
-      this.#shareNotice(`the user shared a tab outside the allowlist (BBM_ALLOW): ${t.url.slice(0, 100)}; given back`);
+      this.#addNotice(`the user shared a tab outside the allowlist (BBM_ALLOW): ${t.url.slice(0, 100)}; given back`);
       return;
     }
     this.#rejected.delete(t.targetId);
     const sid = this.#register(t.targetId);
     this.shared.add(t.targetId);
-    this.#shareNotice(`the user shared tab ${sid} ${JSON.stringify(t.title.slice(0, 60))} ${t.url.slice(0, 100)}`);
+    this.#addNotice(`the user shared tab ${sid} ${JSON.stringify(t.title.slice(0, 60))} ${t.url.slice(0, 100)}`);
     if (this.allow) this.tab(sid).catch(() => {}); // attach now: Fetch interception guards its next navigations
   }
   #reject(targetId: string) {
     this.#rejected.add(targetId); // hidden at once, also if closing fails
     this.browser.closeTab(targetId).catch(() => {});
   }
-  #shareNotice(line: string) {
+  #addNotice(line: string) {
     this.notice = [this.notice, line].filter(Boolean).join('\n');
   }
 
@@ -461,10 +463,10 @@ export class Controller {
         await this.#applyLabel(this.label || this.defaultLabel, this.color);
         // Ask once (with the first result) for a name that says what this session does.
         if (!this.label) {
-          this.notice = `your tab group is Agent:${this.defaultLabel}; name it for your task: tabs action=label label=<1-5 letters, digits or emoji>`;
+          this.#addNotice(`${LABEL_REMINDER}${this.defaultLabel}; name it for your task: tabs action=label label=<1-5 letters, digits or emoji>`);
         }
       } catch (e: any) {
-        this.notice = `could not name the tab group: ${e.message}`;
+        this.#addNotice(`could not name the tab group: ${e.message}`);
       }
     }
     // Over plain CDP, download events come only when asked for; Chrome still saves where it would.
@@ -509,19 +511,42 @@ export class Controller {
     return ent.tab;
   }
 
+  openTimeoutMs = 20_000;
+  // Bounded: a browser that never answers must not block every later call for this tab.
   async #open(sid: string, ent: { targetId: string; tab: Tab | null }) {
+    const attempt: { over: boolean; tab?: Tab } = { over: false };
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        this.#attachTab(sid, ent, attempt),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`tab ${sid} did not answer in ${this.openTimeoutMs / 1000} s: try again`)), this.openTimeoutMs);
+        }),
+      ]);
+    } catch (e) {
+      attempt.tab?.dispose(); // its listeners must not answer next to the next attempt's
+      throw e;
+    } finally {
+      attempt.over = true;
+      clearTimeout(timer);
+    }
+  }
+
+  async #attachTab(sid: string, ent: { targetId: string; tab: Tab | null }, attempt: { over: boolean; tab?: Tab }) {
     const session = await this.browser.attach(ent.targetId).catch((e: Error) => {
       // The user (or the page) moved the tab to a page Chrome keeps from debuggers: chrome://, the New Tab page.
       if (!/Cannot access a chrome:\/\//.test(e.message)) throw e;
       const url = this.browser.targets.get(ent.targetId)?.url || 'chrome://';
       throw new Error(`tab ${sid} shows the browser page ${url}: navigate it to a web page or pick another tab (tabs list, tab=)`, { cause: e });
     });
+    if (attempt.over) return;
     const tab = new Tab(this.browser, ent.targetId, session, { allow: this.allow, deny: this.deny });
+    attempt.tab = tab;
     tab.overlay = this.overlay;
     // this Chrome does not keep script worlds across a release: each release would reset the refs
     tab.onWorldsLost = () => (this.idleDetachMs = 0);
     await tab.init();
-    ent.tab = tab;
+    if (!attempt.over) ent.tab = tab;
   }
 
   /** Re-attach a tab whose debugger session was dropped; returns the new Tab with a fresh snapshot. */
@@ -629,7 +654,11 @@ If they share it, a later result says "the user shared tab tN". You cannot see t
     }
     this.label = next;
     this.color = nextColor;
-    this.notice = ''; // the agent named it: no reminder
+    // the agent named it: no reminder
+    this.notice = this.notice
+      .split('\n')
+      .filter((l) => !l.startsWith(LABEL_REMINDER))
+      .join('\n');
     this.onLabel?.(this.label, this.color);
     const name = `Agent:${this.label || this.defaultLabel}${this.color === 'purple' ? '' : ` (${this.color})`}`;
     if (result.groupsUpdated === 0) return `new tab groups will be named ${name}`;
