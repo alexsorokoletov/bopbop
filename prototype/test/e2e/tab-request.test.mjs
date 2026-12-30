@@ -370,11 +370,14 @@ test('a tab shared before the server has a controller goes through the allowlist
   const good = await userTab('/listing-cards/?early-good', srv.base.replace('127.0.0.1', 'localhost'));
   for (const id of [bad, good]) await sw(`chrome.tabs.get(${id}).then((t) => globalThis.bbmMenu.click('share:1', t))`);
   await until(async () => /early-bad[^]*early-good|early-good[^]*early-bad/.test(await c2.listTabs()));
+  await c2.newTab(`${srv.base}/login-form/?early-own`); // the agent's own tab, outside the allowlist of the next controller
   const late = new Controller(b2, { front: false, project: '/work/real-estate', label: '3161', allow: ['localhost'] });
   await late.init();
   assert.match(late.takeNotice(), /outside the allowlist[^]*early-bad|early-bad[^]*given back/);
   assert.match(await late.listTabs(), /early-good/);
   assert.ok(await until(async () => !(await late.listTabs()).includes('early-bad')));
+  assert.ok(await until(() => sw(`chrome.tabs.query({}).then((ts) => !ts.some((t) => t.url.includes('early-own')))`)), 'the agent tab is closed');
+  assert.doesNotMatch(await late.listTabs(), /early-own/);
   assert.ok(await until(() => sw(`chrome.tabs.get(${bad}).then((t) => t.groupId === -1)`)), 'given back, still open');
   await closeTab(bad);
   await closeTab(good);

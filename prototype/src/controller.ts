@@ -466,8 +466,14 @@ export class Controller {
     // No tab is opened here: the first navigate (or tabs new) opens one at its URL, so no empty tab is left behind.
     // The user may have shared a tab while no controller listened (a reconnect): same rules as in onTabCreated.
     for (const t of this.browser.listTabs()) {
-      if (!t.shared) this.#register(t.targetId);
-      else if (!this.shared.has(t.targetId)) this.#userShared(t);
+      if (t.shared) {
+        if (!this.shared.has(t.targetId)) this.#userShared(t);
+      } else if (this.browser.mode === 'extension' && this.allow && t.url && !this.allow(t.url)) {
+        this.browser.closeTab(t.targetId).catch(() => {}); // the agent's own tab (never the user's in this mode)
+      } else {
+        const sid = this.#register(t.targetId);
+        if (this.browser.mode === 'extension' && this.allow) this.tab(sid).catch(() => {}); // Fetch interception on at once
+      }
     }
     if (this.tabs.size) this.current = [...this.tabs.keys()][0];
   }
