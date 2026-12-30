@@ -48,14 +48,15 @@ function resolvedUrl(url: unknown): string {
     throw new Error(`blocked: invalid URL ${url.slice(0, 100)}`);
   }
 }
+// Chrome skips blanks after view-source: and the like, so drop them before looking at the scheme.
+const isExtensionUrl = (url: string) => /^(view-source:|blob:|filesystem:)*chrome-extension:/i.test(resolvedUrl(url).replace(/\s|%(0[9acd]|20)/gi, ''));
 function refuseExtensionUrl(...urls: (string | undefined)[]) {
-  if (urls.some((u) => u && /^(view-source:|blob:|filesystem:)*chrome-extension:/i.test(resolvedUrl(u))))
-    throw new Error('blocked: agents cannot open or control extension pages');
+  if (urls.some((u) => u && isExtensionUrl(u))) throw new Error('blocked: agents cannot open or control extension pages');
 }
 // Back and forward reach the tab's history, with scripts the agent registered before: no extension page may be in it.
 async function refuseExtensionHistory(tabId: number) {
   const { entries } = (await chrome.debugger.sendCommand({ tabId }, 'Page.getNavigationHistory')) as { entries: { url: string }[] };
-  if (entries.some((e) => /^(view-source:)?chrome-extension:/i.test(e.url)))
+  if (entries.some((e) => e.url && isExtensionUrl(e.url)))
     throw new Error('blocked: this tab has an extension page in its history. Ask the user to open the site in a new tab and share that one');
 }
 
@@ -390,6 +391,8 @@ class Session {
         }
         try {
           await refuseExtensionHistory(tabId);
+          const now = await chrome.tabs.get(tabId); // it may have moved during the check
+          refuseExtensionUrl(now.url, now.pendingUrl);
         } catch (e) {
           this.attached.delete(tabId);
           await chrome.debugger.detach({ tabId }).catch(() => {});
@@ -420,8 +423,15 @@ class Session {
       else {
         const tabId = this.tabOf(sessionId);
         if (tabId == null || !this.agentTabs.has(tabId)) throw new Error(`unknown session ${sessionId}`);
+        // Only after Target.attachToTarget checked the tab: the debugger is on before that check ends.
+        if (!this.attached.has(tabId)) throw new Error(`Debugger is not attached to the tab with id: ${tabId}.`);
         const { url, pendingUrl, windowId } = await chrome.tabs.get(tabId);
-        refuseExtensionUrl(url, pendingUrl, method === 'Page.navigate' ? resolvedUrl(params?.url) : undefined);
+        refuseExtensionUrl(url, pendingUrl);
+        if (method === 'Page.navigate') {
+          params.url = resolvedUrl(params?.url); // Chrome gets exactly what we checked
+          refuseExtensionUrl(params.url);
+        }
+        if (method === 'Page.navigateToHistoryEntry') await refuseExtensionHistory(tabId);
         if (method === 'Page.captureScreenshot') {
           const { state } = await chrome.windows.get(windowId);
           if (state === 'minimized') throw new Error('The tab’s browser window is minimized. Ask the user to restore the window, then retry the screenshot.');
@@ -704,7 +714,7 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.url && tabId === activeTabId) void refreshMenu(); // a chrome:// page has no menu item
   const s = owner.get(tabId);
   // the user took an attached tab to one of our pages: let go of it (its next attach is refused)
-  if (s?.attached.has(tabId) && info.url?.startsWith(chrome.runtime.getURL(''))) {
+  if (s?.attached.has(tabId) && info.url && isExtensionUrl(info.url)) {
     s.attached.delete(tabId);
     void chrome.debugger.detach({ tabId }).catch(() => {});
   }

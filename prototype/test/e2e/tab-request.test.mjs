@@ -201,6 +201,14 @@ test('relative and malformed URLs do not reach the extension pages', async () =>
   for (const url of ['popup.html', '/options.html', '//popup.html', ['popup.html'], { a: 1 }])
     await assert.rejects(b1.conn.send('Target.createTarget', { url }), /blocked|invalid/i, JSON.stringify(url));
   await assert.rejects(b1.conn.send('Target.createTarget', { url: ['popup.html'], newWindow: true }), /blocked|invalid/i);
+  const page = `chrome-extension://${chromium.extensionId}/options.html`;
+  const { targetId } = await b1.conn.send('Target.createTarget', { url: 'about:blank', background: true });
+  const { sessionId } = await b1.conn.send('Target.attachToTarget', { targetId, flatten: true });
+  for (const url of [`view-source:${page}`, `view-source: ${page}`, `view-source:\t${page}`, `view-source:view-source: ${page}`]) {
+    await assert.rejects(b1.conn.send('Target.createTarget', { url }), /blocked/, JSON.stringify(url));
+    await assert.rejects(b1.conn.send('Page.navigate', { url }, sessionId), /blocked/, JSON.stringify(url));
+  }
+  await closeTab(+targetId);
 });
 
 test('a tab with an extension page in its history is refused: the agent could go back to it', async () => {
@@ -209,7 +217,16 @@ test('a tab with an extension page in its history is refused: the agent could go
   await sw(`chrome.tabs.update(${id}, { url: ${JSON.stringify(srv.base + '/listing-cards/?history')} })`);
   await until(() => sw(`chrome.tabs.get(${id}).then((t) => t.status === 'complete' && t.url.includes('?history'))`));
   await sw(`chrome.tabs.get(${id}).then((t) => globalThis.bbmMenu.click('share:0', t))`);
-  await assert.rejects(b1.conn.send('Target.attachToTarget', { targetId: String(id), flatten: true }), /extension page/);
+  // commands sent while the attach is still being checked do not run (the session id is easy to guess)
+  const attach = b1.conn.send('Target.attachToTarget', { targetId: String(id), flatten: true });
+  const early = Array.from({ length: 40 }, () =>
+    b1.conn.send('Runtime.evaluate', { expression: '1' }, `tab-${id}`).then(
+      () => 'ran',
+      () => 'refused',
+    ),
+  );
+  await assert.rejects(attach, /extension page/);
+  assert.deepEqual([...new Set(await Promise.all(early))], ['refused']);
   assert.equal(await sw(`chrome.debugger.getTargets().then((ts) => ts.find((t) => t.tabId === ${id}).attached)`), false);
   await closeTab(id);
 });
