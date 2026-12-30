@@ -37,6 +37,19 @@ async function hmac(token: string, msg: string) {
 
 type GroupColor = `${chrome.tabGroups.Color}`; // 'purple', 'green', ...
 
+// Our own pages (popup, options) are the user's side: script in them can use every extension API and answer tab
+// requests. Agents must never open or drive them. Chrome already keeps the debugger off other extensions' pages.
+const isExtensionUrl = (url?: string) => {
+  try {
+    return /^(view-source:|blob:|filesystem:)*chrome-extension:/i.test(new URL(url || 'about:blank').href);
+  } catch {
+    return false; // not a URL Chrome can open
+  }
+};
+function refuseExtensionUrl(...urls: (string | undefined)[]) {
+  if (urls.some(isExtensionUrl)) throw new Error('blocked: agents cannot open or control extension pages');
+}
+
 class Session {
   slot: number;
   ws: WebSocket | null;
@@ -296,6 +309,7 @@ class Session {
       }
       case 'Target.createTarget': {
         const url = params.url || 'about:blank';
+        refuseExtensionUrl(url);
         const tab = params.newWindow
           ? await this.openInAgentWindow(url)
           : await chrome.tabs.create({ url, active: !params.background, windowId: await this.userWindow() });
@@ -333,6 +347,8 @@ class Session {
       }
       case 'Target.attachToTarget': {
         const tabId = this.own(params.targetId);
+        const { url, pendingUrl } = await chrome.tabs.get(tabId);
+        refuseExtensionUrl(url, pendingUrl);
         // Always attach: our 'attached' set can lag behind a detach Chrome has not reported yet.
         const attach = () =>
           chrome.debugger.attach({ tabId }, PROTOCOL).catch((e: Error) => {
@@ -373,8 +389,9 @@ class Session {
       else {
         const tabId = this.tabOf(sessionId);
         if (tabId == null || !this.agentTabs.has(tabId)) throw new Error(`unknown session ${sessionId}`);
+        const { url, pendingUrl, windowId } = await chrome.tabs.get(tabId);
+        refuseExtensionUrl(url, pendingUrl, method === 'Page.navigate' ? params?.url : undefined);
         if (method === 'Page.captureScreenshot') {
-          const { windowId } = await chrome.tabs.get(tabId);
           const { state } = await chrome.windows.get(windowId);
           if (state === 'minimized') throw new Error('The tab’s browser window is minimized. Ask the user to restore the window, then retry the screenshot.');
         }
@@ -884,7 +901,8 @@ async function notificationClick(id: string) {
   }
 }
 
-// The popup asks for the list and sends the user's answers. Nothing else may: not a content script, not another page of ours.
+// The popup asks for the list and sends the user's answers. Nothing else may: not a content script, not another page of
+// ours, not popup.html opened in a tab (the real popup has no sender.tab).
 export type PopupRequest = Pick<TabRequest, 'id' | 'agent' | 'project' | 'match' | 'reason'> & {
   connected: boolean;
   tab?: { id: number; title: string; host: string; origin: string };
@@ -916,7 +934,7 @@ async function popupMessage(m: { type?: string; id?: string; share?: boolean; ta
   return popupRequests();
 }
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
-  if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup.html')) return false;
+  if (sender.tab || sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup.html')) return false;
   void popupMessage(m).then(reply);
   return true; // the reply comes later
 });

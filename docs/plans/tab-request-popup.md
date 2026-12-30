@@ -30,6 +30,8 @@ An overlay in the page, a separate window, MCP elicitation, Firefox (it has no t
 - No new permission, CDP method or network host.
 - The folder name (last path part only) goes from the local server to the local extension over the paired link.
 - The popup is an extension page: a web page cannot open, read or click it. The service worker takes answers only from `popup.html`.
+- The relay refuses extension pages: an agent cannot open, attach to or command a `chrome-extension:` page. Without this, an agent could open `popup.html` in its own tab and click Share itself, or run script in `options.html` (this second hole was there before this change).
+- `popup.html` opened in a tab gets no requests: only the real popup does.
 - Share checks again that the tab is on the origin the popup showed and still matches the request.
 - The agent still gets the same reply whether or not a tab matches.
 

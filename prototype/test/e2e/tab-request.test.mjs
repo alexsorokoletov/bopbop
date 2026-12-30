@@ -45,9 +45,14 @@ async function userTab(path, base = srv.base) {
   return id;
 }
 const closeTab = (id) => sw(`chrome.tabs.remove(${id}).catch(() => {})`);
-// The popup page in a tab: the same page and messages as the real popup.
+// The real toolbar popup.
 async function openPopup() {
-  const { targetId } = await chromium.conn.send('Target.createTarget', { url: `chrome-extension://${chromium.extensionId}/popup.html` });
+  await sw('chrome.windows.getLastFocused({ windowTypes: ["normal"] }).then((w) => chrome.action.openPopup({ windowId: w.id }))');
+  const target = await until(async () =>
+    (await chromium.conn.send('Target.getTargets')).targetInfos.find((t) => t.url === `chrome-extension://${chromium.extensionId}/popup.html`),
+  );
+  assert.ok(target, 'the popup opened');
+  const { targetId } = target;
   const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId, flatten: true });
   const run = async (expression) =>
     (await chromium.conn.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)).result?.value;
@@ -167,6 +172,37 @@ test('only the popup page may answer a request', async () => {
   );
   await new Promise((r) => setTimeout(r, 300));
   assert.equal((await requests()).length, 1);
+  await chromium.conn.send('Target.closeTarget', { targetId });
+});
+
+test('an agent cannot open or drive the extension pages: it cannot answer its own request', async () => {
+  const tab = await userTab('/listing-cards/?victim');
+  await c1.requestTab('listing-cards');
+  for (const page of ['popup.html', 'options.html']) {
+    const url = `chrome-extension://${chromium.extensionId}/${page}`;
+    await assert.rejects(b1.conn.send('Target.createTarget', { url }), /extension pages/);
+    await assert.rejects(b1.conn.send('Target.createTarget', { url: ` ${url.replace('chrome-', 'CHROME-')}` }), /extension pages/);
+    await assert.rejects(c1.newTab(url), /extension pages/);
+    // a tab that got there some other way (here: the user's own navigation) takes no commands
+    const { targetId } = await b1.conn.send('Target.createTarget', { url: 'about:blank', background: true });
+    const { sessionId } = await b1.conn.send('Target.attachToTarget', { targetId, flatten: true });
+    await sw(`chrome.tabs.update(${targetId}, { url: ${JSON.stringify(url)} })`);
+    await until(() => sw(`chrome.tabs.get(${targetId}).then((t) => t.status === 'complete' && t.url.endsWith('${page}'))`));
+    await assert.rejects(b1.conn.send('Runtime.evaluate', { expression: 'chrome.runtime.id' }, sessionId), /extension pages|not attached|unknown session/i);
+    await assert.rejects(b1.conn.send('Target.attachToTarget', { targetId, flatten: true }), /extension pages/);
+    await closeTab(+targetId);
+  }
+  assert.doesNotMatch(await c1.listTabs(), /\?victim/);
+  await closeTab(tab);
+});
+
+test('popup.html in a tab is not the popup: it gets no requests', async () => {
+  await c1.requestTab('no-such-site.example');
+  const { targetId } = await chromium.conn.send('Target.createTarget', { url: `chrome-extension://${chromium.extensionId}/popup.html` });
+  const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId, flatten: true });
+  await new Promise((r) => setTimeout(r, 700));
+  const { result } = await chromium.conn.send('Runtime.evaluate', { expression: 'document.body.innerText', returnByValue: true }, sessionId);
+  assert.doesNotMatch(result.value, /Agent:KIM/);
   await chromium.conn.send('Target.closeTarget', { targetId });
 });
 
