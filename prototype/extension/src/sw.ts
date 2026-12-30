@@ -232,6 +232,7 @@ class Session {
     const tab = await matchingTab(match);
     if (!this.live || this.instance !== instance) throw new Error('the agent left'); // while we looked
     noteUse(this);
+    void refreshMenu(); // the agent sends the user to the menu now: it comes first there
     const message = tab
       ? `Share "${clean(tab.title || '', 80)}" (${new URL(tab.url!).hostname})?${reason ? `\nAgent says: ${reason}` : ''}`
       : `Open a tab you want to share, then right-click the page and choose "Share this tab with ${this.title}".\nAgent says: ${reason ? `${reason} ` : ''}(site: ${match})`;
@@ -258,7 +259,7 @@ class Session {
       .create(id, {
         type: 'basic',
         iconUrl: chrome.runtime.getURL('icons/icon-128.png'),
-        title: `bopbop: ${this.title} asks for a tab`,
+        title: requestTitle(this.title),
         message,
         priority: 2,
         ...(tab ? { buttons: [{ title: 'Share' }, { title: 'Not now' }] } : {}),
@@ -314,8 +315,13 @@ class Session {
           throw e;
         }
         await requestsLoaded;
-        // the name in a waiting request follows a rename
-        for (const r of requests.values()) if (r.slot === this.slot && r.instance === this.instance) Object.assign(r, { agent: this.title, color: this.color });
+        // the name in a waiting request and its notification follows a rename
+        for (const r of requests.values()) {
+          if (r.slot !== this.slot || r.instance !== this.instance) continue;
+          r.message = r.message.replace(`Share this tab with ${r.agent}"`, () => `Share this tab with ${this.title}"`);
+          Object.assign(r, { agent: this.title, color: this.color });
+          void chrome.notifications.update(r.id, { title: requestTitle(r.agent), message: r.message }).catch(() => {});
+        }
         requestsChanged();
         for (const id of this.shared) paintTab(id, this);
         void refreshMenu(); // the menu names the group
@@ -867,6 +873,7 @@ type TabRequest = {
   origin?: string;
   message: string;
 };
+const requestTitle = (agent: string) => `bopbop: ${agent} asks for a tab`;
 const REQUEST_TTL = 10 * 60_000;
 const requests = new Map<string, TabRequest>();
 let requestsLoaded = loadRequests();
@@ -923,9 +930,11 @@ function tabMatches(url: string | undefined, match: string) {
   const host = new URL(url).hostname;
   return host === match || host.endsWith('.' + match) || url.toLowerCase().includes(match);
 }
+// A tab on its way to another site: its URL is still the old one until the new page answers.
+const leaving = (t: chrome.tabs.Tab) => !!t.pendingUrl && new URL(t.pendingUrl).origin !== new URL(t.url!).origin;
 // The user's tab that fits a request: the one they used last.
 async function matchingTab(match: string): Promise<chrome.tabs.Tab | undefined> {
-  const tabs = (await chrome.tabs.query({})).filter((t) => t.id != null && !owner.has(t.id) && tabMatches(t.url, match));
+  const tabs = (await chrome.tabs.query({})).filter((t) => t.id != null && !owner.has(t.id) && tabMatches(t.url, match) && !leaving(t));
   return tabs.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];
 }
 const requester = (r: TabRequest) => {
@@ -939,13 +948,14 @@ async function shareRequested(r: TabRequest, tabId?: number, origin?: string) {
   const s = requester(r);
   if (!s || requests.get(r.id) !== r || Date.now() - r.at > REQUEST_TTL) return false;
   if (!tab || owner.has(tabId) || !tabMatches(tab.url, r.match) || new URL(tab.url!).origin !== origin) return false;
-  if (tab.pendingUrl && new URL(tab.pendingUrl).origin !== origin) return false; // leaving for another site right now
+  if (leaving(tab)) return false;
   s.share(tab);
   await s.addToGroup(tabId);
   return true;
 }
 async function requestButton(id: string, index: number) {
   await requestsLoaded;
+  expireRequests();
   const r = requests.get(id);
   if (!r) return;
   if (index === 0) {

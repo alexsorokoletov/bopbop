@@ -47,11 +47,15 @@ async function userTab(path, base = srv.base) {
 }
 const closeTab = (id) => sw(`chrome.tabs.remove(${id}).catch(() => {})`);
 // The real toolbar popup.
-async function openPopup() {
-  await sw('chrome.windows.getLastFocused({ windowTypes: ["normal"] }).then((w) => chrome.action.openPopup({ windowId: w.id }))');
-  const target = await until(async () =>
-    (await chromium.conn.send('Target.getTargets')).targetInfos.find((t) => t.url === `chrome-extension://${chromium.extensionId}/popup.html`),
-  );
+const popups = async () =>
+  (await chromium.conn.send('Target.getTargets')).targetInfos.filter((t) => t.url === `chrome-extension://${chromium.extensionId}/popup.html`);
+async function openPopup({ byItself = false } = {}) {
+  if (!byItself) {
+    await until(async () => !(await popups()).length, 2000);
+    assert.deepEqual(await popups(), [], 'no popup page is left from before');
+    await sw('chrome.windows.getLastFocused({ windowTypes: ["normal"] }).then((w) => chrome.action.openPopup({ windowId: w.id }))');
+  }
+  const target = await until(async () => (await popups())[0]);
   assert.ok(target, 'the popup opened');
   const { targetId } = target;
   const { sessionId } = await chromium.conn.send('Target.attachToTarget', { targetId, flatten: true });
@@ -253,6 +257,9 @@ test('a tab already on its way to another site is not shared', async () => {
   assert.ok(await until(() => sw(`chrome.tabs.get(${tab}).then((t) => !!t.pendingUrl && t.url.includes('?leaving'))`)), 'pending');
   await clickShare(r);
   assert.doesNotMatch(await c1.listTabs(), /\?leaving|localhost/);
+  const p = await openPopup({ byItself: true }); // Share on the notification did not work: the popup opens
+  assert.equal(await p.click('Agent:KIM', 'Share'), false, 'the popup does not offer it either');
+  await p.close();
   await closeTab(tab);
   slow.closeAllConnections();
   slow.close();
@@ -265,6 +272,9 @@ test('an expired request shares nothing, even before the cleanup ran', async () 
   await sw('globalThis.bbmAgeRequests(11 * 60_000)');
   await clickShare(r);
   assert.doesNotMatch(await c1.listTabs(), /\?expired/);
+  assert.deepEqual(await requests(), []);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(await popups(), [], 'no empty popup opens');
   await closeTab(tab);
 });
 
@@ -331,6 +341,11 @@ test('idle times belong to one server, not to a name, and asking for a tab count
   assert.deepEqual(await lines(), ['Share this tab with Agent:KIM · real-estate · idle 3 h', 'Share this tab with Agent:KIM · xmas-show · idle 2 d']);
   await c1.requestTab('no-such-site.example');
   assert.ok(await until(async () => (await lines())[0] === 'Share this tab with Agent:KIM · xmas-show'), JSON.stringify(await lines()));
+  // again within a minute, by turns: the last one to ask is first
+  await c2.requestTab('no-such-site.example');
+  assert.ok(await until(async () => (await lines())[0].includes('real-estate'), 2000), JSON.stringify(await lines()));
+  await c1.requestTab('no-such-site.example');
+  assert.ok(await until(async () => (await lines())[0].includes('xmas-show'), 2000), JSON.stringify(await lines()));
   await sw('globalThis.bbmExpireRequests(Date.now() + 11 * 60_000)');
 });
 
@@ -371,21 +386,41 @@ test('a tab shared before the server has a controller goes through the allowlist
   for (const id of [bad, good]) await sw(`chrome.tabs.get(${id}).then((t) => globalThis.bbmMenu.click('share:1', t))`);
   await until(async () => /early-bad[^]*early-good|early-good[^]*early-bad/.test(await c2.listTabs()));
   await c2.newTab(`${srv.base}/login-form/?early-own`); // the agent's own tab, outside the allowlist of the next controller
-  const late = new Controller(b2, { front: false, project: '/work/real-estate', label: '3161', allow: ['localhost'] });
+  const late = new Controller(b2, {
+    front: false,
+    project: '/work/real-estate',
+    label: '3161',
+    allow: [new URL(srv.base).host.replace('127.0.0.1', 'localhost')],
+  });
   await late.init();
+  // at once, before Chrome reports the rejected tabs gone: no title or URL of them reaches the agent
+  const listed = await late.listTabs();
+  assert.match(listed, /early-good/);
+  assert.doesNotMatch(listed, /early-bad|early-own/);
   assert.match(late.takeNotice(), /outside the allowlist[^]*early-bad|early-bad[^]*given back/);
-  assert.match(await late.listTabs(), /early-good/);
-  assert.ok(await until(async () => !(await late.listTabs()).includes('early-bad')));
+  // the attach that init started is shared with the first call, not done twice
+  const sid = /(t\d+)/.exec(listed.split('\n').find((l) => l.includes('early-good')))[1];
+  const [t1, t2] = await Promise.all([late.tab(sid), late.tab(sid)]);
+  assert.equal(t1, t2);
+  assert.equal(await late.tab(sid), t1);
   assert.ok(await until(() => sw(`chrome.tabs.query({}).then((ts) => !ts.some((t) => t.url.includes('early-own')))`)), 'the agent tab is closed');
   assert.doesNotMatch(await late.listTabs(), /early-own/);
   assert.ok(await until(() => sw(`chrome.tabs.get(${bad}).then((t) => t.groupId === -1)`)), 'given back, still open');
+  assert.match(await late.listTabs(), /early-good/);
+  assert.notEqual(await sw(`chrome.tabs.get(${good}).then((t) => t.groupId)`), -1, 'the allowed tab stays shared');
   await closeTab(bad);
   await closeTab(good);
 });
 
 test('a rename keeps the request under the new name; a disconnect removes it', async () => {
   await c2.requestTab('no-such-site.example');
+  await sw(
+    '(() => { const update = chrome.notifications.update; globalThis.updates = []; chrome.notifications.update = (id, o) => { globalThis.updates.push(o); return update.call(chrome.notifications, id, o); }; })()',
+  );
   await c2.setLabel('HOME');
+  const [note] = await sw('globalThis.updates');
+  assert.match(note?.title ?? '', /Agent:HOME/); // the notification follows the rename
+  assert.match(note.message, /Share this tab with Agent:HOME/);
   const p = await openPopup();
   assert.match(await p.text(), /Agent:HOME/);
   await p.close();

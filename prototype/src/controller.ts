@@ -244,7 +244,8 @@ export class Controller {
   notice = ''; // told to the agent once, with the next tool result (e.g. after a reconnect)
   downloads = new Map<string, Download>(); // by id, from the extension or CDP Browser.download* events
   deny: Deny | null;
-  tabs: Map<string, { targetId: string; tab: Tab | null }>;
+  tabs: Map<string, { targetId: string; tab: Tab | null; opening?: Promise<void> }>;
+  #rejected = new Set<string>(); // targets outside the allowlist, being closed or given back: the agent never sees them
   byTarget: Map<string, string>;
   nextId: number;
   #current: string | null = null;
@@ -313,7 +314,7 @@ export class Controller {
       const sid = this.#register(t.targetId);
       // With an allowlist, attach at once so Fetch interception covers the popup's first navigation.
       if (this.allow) {
-        if (!this.allow(t.url) && t.url) this.browser.closeTab(t.targetId).catch(() => {});
+        if (!this.allow(t.url) && t.url) this.#reject(t.targetId);
         else this.tab(sid).catch(() => {});
       }
       const opener = t.openerId ? this.byTarget.get(t.openerId) : undefined;
@@ -330,6 +331,7 @@ export class Controller {
         this.browser.closeTab(t.targetId).catch(() => {});
     });
     browser.onTabDestroyed((targetId: string) => {
+      this.#rejected.delete(targetId);
       const sid = this.byTarget.get(targetId);
       if (!sid) return;
       if (this.shared.delete(targetId)) this.notice = [this.notice, `the user took back tab ${sid}`].filter(Boolean).join('\n');
@@ -346,14 +348,19 @@ export class Controller {
   #userShared(t: TargetInfo) {
     if (this.allow && !this.allow(t.url)) {
       // the allowlist holds for the user's tabs too: give it back (the extension ungroups it, never closes it)
-      this.browser.closeTab(t.targetId).catch(() => {});
+      this.#reject(t.targetId);
       this.#shareNotice(`the user shared a tab outside the allowlist (BBM_ALLOW): ${t.url.slice(0, 100)}; given back`);
       return;
     }
+    this.#rejected.delete(t.targetId);
     const sid = this.#register(t.targetId);
     this.shared.add(t.targetId);
     this.#shareNotice(`the user shared tab ${sid} ${JSON.stringify(t.title.slice(0, 60))} ${t.url.slice(0, 100)}`);
     if (this.allow) this.tab(sid).catch(() => {}); // attach now: Fetch interception guards its next navigations
+  }
+  #reject(targetId: string) {
+    this.#rejected.add(targetId); // hidden at once, also if closing fails
+    this.browser.closeTab(targetId).catch(() => {});
   }
   #shareNotice(line: string) {
     this.notice = [this.notice, line].filter(Boolean).join('\n');
@@ -469,7 +476,7 @@ export class Controller {
       if (t.shared) {
         if (!this.shared.has(t.targetId)) this.#userShared(t);
       } else if (this.browser.mode === 'extension' && this.allow && t.url && !this.allow(t.url)) {
-        this.browser.closeTab(t.targetId).catch(() => {}); // the agent's own tab (never the user's in this mode)
+        this.#reject(t.targetId); // the agent's own tab (never the user's in this mode)
       } else {
         const sid = this.#register(t.targetId);
         if (this.browser.mode === 'extension' && this.allow) this.tab(sid).catch(() => {}); // Fetch interception on at once
@@ -483,19 +490,14 @@ export class Controller {
     const ent = this.tabs.get(sid);
     if (!ent) throw new Error(`no tab ${sid}; use tabs list`);
     if (!ent.tab) {
-      const session = await this.browser.attach(ent.targetId).catch((e: Error) => {
-        // The user (or the page) moved the tab to a page Chrome keeps from debuggers: chrome://, the New Tab page.
-        if (!/Cannot access a chrome:\/\//.test(e.message)) throw e;
-        const url = this.browser.targets.get(ent.targetId)?.url || 'chrome://';
-        throw new Error(`tab ${sid} shows the browser page ${url}: navigate it to a web page or pick another tab (tabs list, tab=)`, { cause: e });
+      // One attach for all callers: two Tabs on one session would both answer its dialogs. It is not part of any one
+      // call, so the deadline of the first caller does not fail the others.
+      ent.opening ||= outsideCall(() => this.#open(sid, ent)).finally(() => {
+        ent.opening = undefined;
       });
-      const tab = new Tab(this.browser, ent.targetId, session, { allow: this.allow, deny: this.deny });
-      tab.overlay = this.overlay;
-      // this Chrome does not keep script worlds across a release: each release would reset the refs
-      tab.onWorldsLost = () => (this.idleDetachMs = 0);
-      await tab.init();
-      ent.tab = tab;
+      await ent.opening;
     }
+    if (!ent.tab) throw new Error('Target closed while attaching');
     if (ent.tab.resumePending) {
       // refs work at once, also in cross-origin frames. What happened meanwhile (a dialog, a navigation) goes to the
       // agent with this result: the tool's own events start empty.
@@ -505,6 +507,21 @@ export class Controller {
       if (meanwhile.length) this.notice = [this.notice, `while idle: ${meanwhile.join('; ')}`].filter(Boolean).join('\n');
     }
     return ent.tab;
+  }
+
+  async #open(sid: string, ent: { targetId: string; tab: Tab | null }) {
+    const session = await this.browser.attach(ent.targetId).catch((e: Error) => {
+      // The user (or the page) moved the tab to a page Chrome keeps from debuggers: chrome://, the New Tab page.
+      if (!/Cannot access a chrome:\/\//.test(e.message)) throw e;
+      const url = this.browser.targets.get(ent.targetId)?.url || 'chrome://';
+      throw new Error(`tab ${sid} shows the browser page ${url}: navigate it to a web page or pick another tab (tabs list, tab=)`, { cause: e });
+    });
+    const tab = new Tab(this.browser, ent.targetId, session, { allow: this.allow, deny: this.deny });
+    tab.overlay = this.overlay;
+    // this Chrome does not keep script worlds across a release: each release would reset the refs
+    tab.onWorldsLost = () => (this.idleDetachMs = 0);
+    await tab.init();
+    ent.tab = tab;
   }
 
   /** Re-attach a tab whose debugger session was dropped; returns the new Tab with a fresh snapshot. */
@@ -633,6 +650,7 @@ If they share it, a later result says "the user shared tab tN". You cannot see t
   async listTabs() {
     const out: string[] = [];
     for (const t of this.browser.listTabs()) {
+      if (this.#rejected.has(t.targetId)) continue;
       const sid = this.#register(t.targetId);
       out.push(tabListLine(sid, this.current, t.title, t.url));
     }
