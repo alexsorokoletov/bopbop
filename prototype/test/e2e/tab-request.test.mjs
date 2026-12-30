@@ -425,6 +425,8 @@ for (const how of ['popup', 'notification'])
     sw = async (expression) => (await chromium.conn.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)).result?.value;
     await until(() => sw('typeof globalThis.bbmNotificationButton === "function"'));
     assert.equal(await sw('globalThis.beforeRestart ?? null'), null, 'a new worker');
+    await chromium.conn.send('Target.closeTarget', { targetId }); // openPopup() must find the real popup, not this tab
+    await until(async () => !(await chromium.conn.send('Target.getTargets')).targetInfos.some((x) => x.targetId === targetId));
     if (how === 'notification') {
       await sw(`globalThis.bbmNotificationButton(${JSON.stringify(id)}, 0)`); // at once: the server is not connected yet
     } else {
@@ -435,7 +437,6 @@ for (const how of ['popup', 'notification'])
       assert.equal(await p.click('Agent:KIM', 'Share'), true, await p.text());
       await p.close();
     }
-    await chromium.conn.send('Target.closeTarget', { targetId });
     assert.ok(
       await until(() => sw(`chrome.tabs.get(${tab}).then((t) => t.groupId !== -1 && chrome.tabGroups.get(t.groupId)).then((g) => g?.title === 'Agent:KIM')`)),
       'shared with KIM',
