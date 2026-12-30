@@ -353,10 +353,22 @@ test('after a service-worker restart, a tab the user had shared is given back (u
 test('the agent asks for a tab: the user gets a notification with Share; the agent learns nothing until then', async () => {
   const userTab = await swEval(`chrome.tabs.create({ url: ${JSON.stringify(srv.base + '/listing-cards/?asked')}, active: false }).then((t) => t.id)`);
   await until(() => swEval(`chrome.tabs.get(${userTab}).then((t) => t.status === 'complete')`));
+  // a default name says nothing to the user: the agent must name itself first
+  await c.setLabel('');
+  await assert.rejects(c.requestTab('listing-cards'), /tabs action=label label=/);
+  assert.deepEqual(await swEval('globalThis.bbmRequests()'), []);
+  await c.setLabel('ASK');
   const asked = await c.requestTab('listing-cards', 'to read the prices');
   const none = await c.requestTab('no-such-site.example');
+  assert.match(asked, /Right-click the listing-cards page → Share this tab with Agent:ASK\. Or, while the bopbop icon shows a number, click it → Share\./);
+  // an older extension has no popup: a click on its icon would share the current tab at once
+  const { conn } = c.browser;
+  const send = conn.send;
+  conn.send = async (method, ...rest) => (method === 'Bbm.requestTab' ? {} : send.call(conn, method, ...rest));
+  assert.doesNotMatch(await c.requestTab('listing-cards'), /icon/);
+  conn.send = send;
   // the same answer whether or not a tab matches: the agent does not learn which tabs are open
-  assert.equal(asked.replace(/"[^"]*"/, '""'), none.replace(/"[^"]*"/, '""'));
+  assert.equal(asked.replaceAll('listing-cards', 'X'), none.replaceAll('no-such-site.example', 'X'));
   assert.doesNotMatch(await c.listTabs(), /\?asked/);
   // one pending request per agent: the second replaced the first
   const req = await swEval(`globalThis.bbmRequests()`);

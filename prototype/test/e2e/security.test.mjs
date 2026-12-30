@@ -49,3 +49,33 @@ test('popup to a disallowed origin is closed', async () => {
   assert.doesNotMatch(tabs, new RegExp(String(srv.altPort)));
   assert.ok(tabs.split('\n').length <= before + 1);
 });
+
+test('an attach that times out leaves no debugger session behind: child frames are not left waiting for it', async () => {
+  const sid = await c.newTab(`${srv.base}/login-form/`);
+  const ent = c.tabs.get(sid);
+  ent.tab.dispose();
+  ent.tab = null;
+  const { conn } = browser;
+  const send = conn.send;
+  const detached = [];
+  let session;
+  conn.send = (method, params, sessionId) => {
+    if (method === 'Page.getFrameTree') {
+      session = sessionId;
+      return new Promise(() => {}); // after Target.setAutoAttach
+    }
+    if (method === 'Target.detachFromTarget') detached.push(params.sessionId);
+    return send.call(conn, method, params, sessionId);
+  };
+  c.openTimeoutMs = 700;
+  try {
+    await assert.rejects(c.tab(sid), /did not answer/);
+  } finally {
+    conn.send = send;
+    c.openTimeoutMs = 20_000;
+  }
+  assert.ok(session);
+  assert.deepEqual(detached, [session]);
+  await assert.rejects(conn.send('Runtime.evaluate', { expression: '1' }, session), /session/i);
+  assert.match(await c.tabLine(sid), /login-form/); // the next call attaches again
+});

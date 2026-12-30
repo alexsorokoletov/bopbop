@@ -7,7 +7,7 @@ import { tmpdir, homedir } from 'node:os';
 import { sep, join, basename, extname } from 'node:path';
 import { Tab, type Allow, type Deny, type Snapshot, type SnapshotOpts, type WaitOpts, type ScreenshotOpts } from './cdp/tab.ts';
 import type { CDPBrowser, TargetInfo } from './cdp/browser.ts';
-import type { Json } from './cdp/connection.ts';
+import type { CDPSession, Json } from './cdp/connection.ts';
 import { capText, diffLines } from './format.ts';
 import { checkCall, callExpired, callsRunning, outsideCall } from './call.ts';
 import { checkColor, checkLabel, defaultLabel, type GroupColor } from './label.ts';
@@ -15,6 +15,9 @@ import { DEFAULT_PORT, SLOTS } from './relay.ts';
 import { DEVICES, NETWORKS } from './emulation.ts';
 import { showCookies, redact, kb, formatNetwork, saveHar, type NetworkOptions } from './network.ts';
 import { actionLabel, type Overlay } from './overlay.ts';
+
+type OpenAttempt = { over: boolean; tab?: Tab; session?: CDPSession };
+const LABEL_REMINDER = 'your tab group is Agent:';
 
 /** Origin allowlist matcher; null = allow all. Fails closed on unparsable URLs. */
 export function makeAllow(globs: string[] | null | undefined): Allow {
@@ -244,7 +247,8 @@ export class Controller {
   notice = ''; // told to the agent once, with the next tool result (e.g. after a reconnect)
   downloads = new Map<string, Download>(); // by id, from the extension or CDP Browser.download* events
   deny: Deny | null;
-  tabs: Map<string, { targetId: string; tab: Tab | null }>;
+  tabs: Map<string, { targetId: string; tab: Tab | null; opening?: Promise<void> }>;
+  #rejected = new Set<string>(); // targets outside the allowlist, being closed or given back: the agent never sees them
   byTarget: Map<string, string>;
   nextId: number;
   #current: string | null = null;
@@ -277,6 +281,7 @@ export class Controller {
     // The relay port's slot (9333 = 0); a pinned port outside the slots uses its last two digits.
     const fromBase = (browser.port ?? DEFAULT_PORT) - DEFAULT_PORT;
     const slot = fromBase >= 0 && fromBase < SLOTS ? fromBase : Math.max(0, ((browser.port ?? 0) % 100) - 1);
+    this.project = basename(project || process.cwd());
     this.defaultLabel = defaultLabel(project || process.cwd(), slot);
     this.label = label ? checkLabel(label) : '';
     this.color = color;
@@ -308,25 +313,11 @@ export class Controller {
       this.#download({ id: guid, state: state === 'completed' ? 'complete' : 'interrupted', bytes: receivedBytes, path: filePath });
     });
     browser.onTabCreated((t: TargetInfo) => {
-      if (t.shared && this.allow && !this.allow(t.url)) {
-        // the allowlist holds for the user's tabs too: give it back (the extension ungroups it, never closes it)
-        this.browser.closeTab(t.targetId).catch(() => {});
-        this.notice = [this.notice, `the user shared a tab outside the allowlist (BBM_ALLOW): ${t.url.slice(0, 100)}; given back`].join('\n').trim();
-        return;
-      }
+      if (t.shared) return this.#userShared(t);
+      if (this.allow && t.url && !this.allow(t.url)) return this.#reject(t.targetId); // before the agent gets a name for it
       const sid = this.#register(t.targetId);
-      if (t.shared) {
-        // the user gave us one of their tabs: we never close it
-        this.shared.add(t.targetId);
-        this.notice = [this.notice, `the user shared tab ${sid} ${JSON.stringify(t.title.slice(0, 60))} ${t.url.slice(0, 100)}`].filter(Boolean).join('\n');
-        if (this.allow) this.tab(sid).catch(() => {}); // attach now: Fetch interception guards its next navigations
-        return;
-      }
       // With an allowlist, attach at once so Fetch interception covers the popup's first navigation.
-      if (this.allow) {
-        if (!this.allow(t.url) && t.url) this.browser.closeTab(t.targetId).catch(() => {});
-        else this.tab(sid).catch(() => {});
-      }
+      if (this.allow) this.tab(sid).catch(() => {});
       const opener = t.openerId ? this.byTarget.get(t.openerId) : undefined;
       if (opener) {
         this.popups.push({ sid, opener });
@@ -334,13 +325,14 @@ export class Controller {
       }
     });
     browser.onTabChanged((t: TargetInfo) => {
-      // Attached tabs are guarded by Fetch interception; only unattached ones are closed here.
+      // Attached tabs are guarded by Fetch interception too, but a navigation that was under way when it came on gets past it.
       const sid = this.byTarget.get(t.targetId);
       const ent = sid && this.tabs.get(sid);
-      if (this.allow && ent && !ent.tab && t.url && !this.allow(t.url) && !t.url.startsWith('chrome-error://'))
-        this.browser.closeTab(t.targetId).catch(() => {});
+      if (!ent || !this.#outside(t.url)) return;
+      if (!ent.tab || this.browser.mode === 'extension') this.#reject(t.targetId);
     });
     browser.onTabDestroyed((targetId: string) => {
+      this.#rejected.delete(targetId);
       const sid = this.byTarget.get(targetId);
       if (!sid) return;
       if (this.shared.delete(targetId)) this.notice = [this.notice, `the user took back tab ${sid}`].filter(Boolean).join('\n');
@@ -351,6 +343,37 @@ export class Controller {
       this.#openers.delete(sid);
       if (this.current === sid) this.current = opener && this.tabs.has(opener) ? opener : this.#previous();
     });
+  }
+
+  // The user gave us one of their tabs: we never close it.
+  #userShared(t: TargetInfo) {
+    if (this.allow && !this.allow(t.url)) {
+      // the allowlist holds for the user's tabs too: give it back (the extension ungroups it, never closes it)
+      this.#reject(t.targetId);
+      this.#addNotice(`the user shared a tab outside the allowlist (BBM_ALLOW): ${t.url.slice(0, 100)}; given back`);
+      return;
+    }
+    this.#rejected.delete(t.targetId);
+    const sid = this.#register(t.targetId);
+    this.shared.add(t.targetId);
+    this.#addNotice(`the user shared tab ${sid} ${JSON.stringify(t.title.slice(0, 60))} ${t.url.slice(0, 100)}`);
+    if (this.allow) this.tab(sid).catch(() => {}); // attach now: Fetch interception guards its next navigations
+  }
+  // A page the allowlist does not name. Error pages are none; in extension mode Chrome's own pages (new tab) are none
+  // either: Chrome keeps the debugger off them. Over plain CDP they can be controlled, so there they count.
+  #outside(url?: string) {
+    const own = this.browser.mode === 'extension' ? /^(chrome-error|chrome|about):/ : /^chrome-error:/;
+    return !!this.allow && !!url && !own.test(url) && !this.allow(url);
+  }
+  #reject(targetId: string) {
+    this.#rejected.add(targetId); // hidden at once, also if closing fails
+    this.browser.closeTab(targetId).catch(() => {});
+  }
+  #refuseRejected(sid: string, targetId: string) {
+    if (this.#rejected.has(targetId)) throw new Error(`tab ${sid} is outside the allowlist (BBM_ALLOW) and is being closed`);
+  }
+  #addNotice(line: string) {
+    this.notice = [this.notice, line].filter(Boolean).join('\n');
   }
 
   get current() {
@@ -428,6 +451,7 @@ export class Controller {
     return sid;
   }
 
+  project: string; // folder name, shown to the user next to the label
   defaultLabel: string;
   label: string; // set by the agent (or BBM_LABEL); '' = defaultLabel
   color: GroupColor;
@@ -447,17 +471,27 @@ export class Controller {
         await this.#applyLabel(this.label || this.defaultLabel, this.color);
         // Ask once (with the first result) for a name that says what this session does.
         if (!this.label) {
-          this.notice = `your tab group is Agent:${this.defaultLabel}; name it for your task: tabs action=label label=<1-5 letters, digits or emoji>`;
+          this.#addNotice(`${LABEL_REMINDER}${this.defaultLabel}; name it for your task: tabs action=label label=<1-5 letters, digits or emoji>`);
         }
       } catch (e: any) {
-        this.notice = `could not name the tab group: ${e.message}`;
+        this.#addNotice(`could not name the tab group: ${e.message}`);
       }
     }
     // Over plain CDP, download events come only when asked for; Chrome still saves where it would.
     if (this.browser.mode !== 'extension')
       await this.browser.conn?.send('Browser.setDownloadBehavior', { behavior: 'default', eventsEnabled: true }).catch(() => {});
     // No tab is opened here: the first navigate (or tabs new) opens one at its URL, so no empty tab is left behind.
-    for (const t of this.browser.listTabs()) this.#register(t.targetId);
+    // The user may have shared a tab while no controller listened (a reconnect): same rules as in onTabCreated.
+    for (const t of this.browser.listTabs()) {
+      if (t.shared) {
+        if (!this.shared.has(t.targetId)) this.#userShared(t);
+      } else if (this.browser.mode === 'extension' && this.allow && t.url && !this.allow(t.url)) {
+        this.#reject(t.targetId); // the agent's own tab (never the user's in this mode)
+      } else {
+        const sid = this.#register(t.targetId);
+        if (this.browser.mode === 'extension' && this.allow) this.tab(sid).catch(() => {}); // Fetch interception on at once
+      }
+    }
     if (this.tabs.size) this.current = [...this.tabs.keys()][0];
   }
 
@@ -465,29 +499,106 @@ export class Controller {
     if (sid == null) throw new Error('no tab open; use navigate or tabs new');
     const ent = this.tabs.get(sid);
     if (!ent) throw new Error(`no tab ${sid}; use tabs list`);
+    this.#refuseRejected(sid, ent.targetId);
+    this.#noteUse();
     if (!ent.tab) {
-      const session = await this.browser.attach(ent.targetId).catch((e: Error) => {
-        // The user (or the page) moved the tab to a page Chrome keeps from debuggers: chrome://, the New Tab page.
-        if (!/Cannot access a chrome:\/\//.test(e.message)) throw e;
-        const url = this.browser.targets.get(ent.targetId)?.url || 'chrome://';
-        throw new Error(`tab ${sid} shows the browser page ${url}: navigate it to a web page or pick another tab (tabs list, tab=)`, { cause: e });
+      // One attach for all callers: two Tabs on one session would both answer its dialogs. It is not part of any one
+      // call, so the deadline of the first caller does not fail the others.
+      ent.opening ||= outsideCall(() => this.#open(sid, ent)).finally(() => {
+        ent.opening = undefined;
       });
-      const tab = new Tab(this.browser, ent.targetId, session, { allow: this.allow, deny: this.deny });
-      tab.overlay = this.overlay;
-      // this Chrome does not keep script worlds across a release: each release would reset the refs
-      tab.onWorldsLost = () => (this.idleDetachMs = 0);
-      await tab.init();
-      ent.tab = tab;
+      await ent.opening;
+      this.#refuseRejected(sid, ent.targetId); // it may have moved meanwhile
     }
+    if (!ent.tab || this.tabs.get(sid) !== ent) throw new Error('Target closed while attaching');
     if (ent.tab.resumePending) {
       // refs work at once, also in cross-origin frames. What happened meanwhile (a dialog, a navigation) goes to the
       // agent with this result: the tool's own events start empty.
       const before = ent.tab.events.length;
       await ent.tab.resume();
+      this.#refuseRejected(sid, ent.targetId);
       const meanwhile = ent.tab.events.splice(before);
       if (meanwhile.length) this.notice = [this.notice, `while idle: ${meanwhile.join('; ')}`].filter(Boolean).join('\n');
     }
     return ent.tab;
+  }
+
+  // The extension's menu puts the agent that works now first. Said here, once a second at most: the raw commands also
+  // carry background work (the overlay's heartbeat, Fetch answers).
+  #usedAt = 0;
+  #noteUse() {
+    if (this.browser.mode !== 'extension' || Date.now() - this.#usedAt < 1000) return;
+    this.#usedAt = Date.now();
+    this.browser.conn.send('Bbm.used').catch(() => {}); // an older extension counts the commands itself
+  }
+
+  openTimeoutMs = 20_000;
+  // Bounded: a browser that never answers must not block every later call for this tab.
+  async #open(sid: string, ent: { targetId: string; tab: Tab | null }) {
+    const attempt: OpenAttempt = { over: false };
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        this.#attachTab(sid, ent, attempt),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`tab ${sid} did not answer in ${this.openTimeoutMs / 1000} s: try again`)), this.openTimeoutMs);
+        }),
+      ]);
+    } catch (e) {
+      attempt.over = true; // before the cleanup waits: a late answer must not publish this tab
+      attempt.tab?.dispose(); // its listeners must not answer next to the next attempt's
+      // Nobody answers its interception or its paused child frames now: let go of the page. At most 1 s.
+      if (attempt.session && !this.#newerUse(ent, true))
+        await Promise.race([this.#letGo(ent.targetId, attempt.session), new Promise((r) => setTimeout(r, 1000).unref())]);
+      throw e;
+    } finally {
+      attempt.over = true;
+      clearTimeout(timer);
+    }
+  }
+
+  // In extension mode a Chrome tab has one debugger: does a newer attach use it? The tab may have a new entry by now (taken
+  // back and shared again). own: ent.opening is the failed attempt itself, not a newer one.
+  #newerUse(ent: { targetId: string }, own: boolean) {
+    const now = this.browser.mode === 'extension' ? this.tabs.get(this.byTarget.get(ent.targetId) ?? '') : undefined;
+    return !!now && !(own && now === ent) && !!(now.tab || now.opening);
+  }
+
+  async #letGo(targetId: string, session: CDPSession) {
+    const gone =
+      this.browser.mode === 'extension' ? this.browser.detach(targetId) : this.browser.conn.send('Target.detachFromTarget', { sessionId: session.id });
+    await gone.catch(() => {});
+  }
+
+  async #attachTab(sid: string, ent: { targetId: string; tab: Tab | null; opening?: Promise<void> }, attempt: OpenAttempt) {
+    const session = await this.browser.attach(ent.targetId).catch((e: Error) => {
+      // The user (or the page) moved the tab to a page Chrome keeps from debuggers: chrome://, the New Tab page.
+      if (!/Cannot access a chrome:\/\//.test(e.message)) throw e;
+      const url = this.browser.targets.get(ent.targetId)?.url || 'chrome://';
+      throw new Error(`tab ${sid} shows the browser page ${url}: navigate it to a web page or pick another tab (tabs list, tab=)`, { cause: e });
+    });
+    if (attempt.over) {
+      // Too late. In extension mode a tab has one debugger: a newer attempt may be using it.
+      if (!this.#newerUse(ent, false)) await this.#letGo(ent.targetId, session);
+      return;
+    }
+    attempt.session = session;
+    const tab = new Tab(this.browser, ent.targetId, session, { allow: this.allow, deny: this.deny });
+    attempt.tab = tab;
+    tab.overlay = this.overlay;
+    // this Chrome does not keep script worlds across a release: each release would reset the refs
+    tab.onWorldsLost = () => (this.idleDetachMs = 0);
+    await tab.init();
+    if (attempt.over) return;
+    // Fetch interception guards the next navigations: one that ended before it was on shows in the tab's address.
+    if (this.allow && this.browser.mode === 'extension') {
+      const { currentIndex, entries } = await tab.root.send('Page.getNavigationHistory');
+      if (attempt.over) return; // a late answer: a newer attempt may have the tab, at another address
+      const url: string = entries[currentIndex]?.url ?? '';
+      if (this.#outside(url)) this.#reject(ent.targetId);
+      this.#refuseRejected(sid, ent.targetId);
+    }
+    ent.tab = tab;
   }
 
   /** Re-attach a tab whose debugger session was dropped; returns the new Tab with a fresh snapshot. */
@@ -568,13 +679,16 @@ export class Controller {
 
   /** Extension mode: name this session's tab group "Agent:<label>" (1-5 letters, digits or emoji) and color it.
    *  '' restores the default name; a color alone keeps the name, a name alone keeps the color. */
-  /** Ask the user to share one of their tabs (extension mode): they get a notification with Share. */
+  /** Ask the user to share one of their tabs (extension mode): a badge and popup on the bopbop icon, and a notification. */
   async requestTab(match?: string, reason?: string) {
     if (this.browser.mode !== 'extension') throw new Error('tab requests work only in extension mode (BBM_MODE=extension)');
     const m = match?.trim();
     if (!m) throw new Error('request needs match=<site or part of the URL>, e.g. match=search.google.com');
-    await this.browser.conn.send('Bbm.requestTab', { match: m, reason: reason?.trim() || '' });
-    return `asked the user to share a tab on "${m}". If they do, a later result says "the user shared tab tN". You cannot see their other tabs.`;
+    if (!this.label)
+      throw new Error('first name your tab group for your task, so the user knows who asks: tabs action=label label=<1-5 letters, digits or emoji>');
+    const { popup } = await this.browser.conn.send('Bbm.requestTab', { match: m, reason: reason?.trim() || '' });
+    return `asked. Tell the user: "Right-click the ${m} page → Share this tab with Agent:${this.label}.${popup ? ' Or, while the bopbop icon shows a number, click it → Share.' : ''}"
+If they share it, a later result says "the user shared tab tN". You cannot see their other tabs.`;
   }
 
   async setLabel(label?: string, color?: string) {
@@ -592,7 +706,11 @@ export class Controller {
     }
     this.label = next;
     this.color = nextColor;
-    this.notice = ''; // the agent named it: no reminder
+    // the agent named it: no reminder
+    this.notice = this.notice
+      .split('\n')
+      .filter((l) => !l.startsWith(LABEL_REMINDER))
+      .join('\n');
     this.onLabel?.(this.label, this.color);
     const name = `Agent:${this.label || this.defaultLabel}${this.color === 'purple' ? '' : ` (${this.color})`}`;
     if (result.groupsUpdated === 0) return `new tab groups will be named ${name}`;
@@ -601,7 +719,7 @@ export class Controller {
 
   async #applyLabel(label: string, color: GroupColor) {
     try {
-      return await this.browser.conn.send('Bbm.setLabel', { label, color });
+      return await this.browser.conn.send('Bbm.setLabel', { label, color, project: this.project });
     } catch (e: any) {
       if (String(e.message).includes('Bbm.setLabel is not supported by the extension relay')) {
         throw new Error(`${OUTDATED_EXTENSION} (it does not support tab group labels)`, { cause: e });
@@ -613,6 +731,7 @@ export class Controller {
   async listTabs() {
     const out: string[] = [];
     for (const t of this.browser.listTabs()) {
+      if (this.#rejected.has(t.targetId)) continue;
       const sid = this.#register(t.targetId);
       out.push(tabListLine(sid, this.current, t.title, t.url));
     }
@@ -621,6 +740,7 @@ export class Controller {
 
   async selectTab(sid: string | undefined) {
     if (!sid || !this.tabs.has(sid)) throw new Error(`no tab ${sid}`);
+    this.#refuseRejected(sid, this.tabs.get(sid)!.targetId);
     this.#setCurrent(sid);
     await this.#front(sid);
     return sid;
