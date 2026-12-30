@@ -13,12 +13,24 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 async function send(message: object) {
   const list = await chrome.runtime.sendMessage<object, PopupRequest[]>(message);
   const next = JSON.stringify(list ?? []);
-  if (next !== shown) render(list ?? []); // the same list stays as it is: no lost focus or click
+  if (next !== shown) {
+    render(list ?? []); // the same list stays as it is: no lost focus or click
+    if (shown) holdShare(); // not on the first list: nothing changed under the pointer
+  }
   shown = next;
   // An agent that is connecting, or a site the user is opening: Share appears without opening the popup again.
   clearTimeout(timer);
   if (list?.some((r) => !r.connected || !r.tab)) timer = setTimeout(() => void send({ type: 'list' }), 1000);
   return list ?? [];
+}
+
+// The list changed while the user looks at it: a click already on its way must not share what they have not read.
+function holdShare() {
+  const buttons = document.querySelectorAll<HTMLButtonElement>('button.share');
+  for (const b of buttons) b.disabled = true;
+  setTimeout(() => {
+    for (const b of buttons) b.disabled = false;
+  }, 800);
 }
 
 function render(list: PopupRequest[]) {

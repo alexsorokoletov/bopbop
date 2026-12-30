@@ -64,10 +64,11 @@ async function openPopup({ byItself = false } = {}) {
   await until(() => run('document.body?.dataset.ready === "1"'));
   return {
     text: () => run('document.body.innerText'),
+    run,
     // click a button of the request of one agent
     click: (agent, name) =>
       run(
-        `(() => { const card = [...document.querySelectorAll('.request')].find((e) => e.innerText.includes(${JSON.stringify(agent)})); const b = card && [...card.querySelectorAll('button')].find((x) => x.textContent === ${JSON.stringify(name)}); b?.click(); return !!b; })()`,
+        `(() => { const card = [...document.querySelectorAll('.request')].find((e) => e.innerText.includes(${JSON.stringify(agent)})); const b = card && [...card.querySelectorAll('button')].find((x) => x.textContent === ${JSON.stringify(name)} && !x.disabled); b?.click(); return !!b; })()`,
       ),
     close: () => chromium.conn.send('Target.closeTarget', { targetId }).catch(() => {}),
   };
@@ -88,7 +89,7 @@ test('two agents ask at once: the badge counts them, the popup shows both, each 
   assert.equal(await p.click('Agent:3161', 'Share'), false, 'no Share without a matching tab');
   assert.equal(await p.click('Agent:3161', 'Not now'), true);
   assert.equal(await until(async () => (await badge()) === '1'), true);
-  assert.equal(await p.click('Agent:KIM', 'Share'), true);
+  assert.ok(await until(() => p.click('Agent:KIM', 'Share')));
   assert.ok(await until(async () => (await c1.listTabs()).includes('?two')), await c1.listTabs());
   assert.doesNotMatch(await c2.listTabs(), /\?two/);
   assert.equal(await popupPage(), ''); // no request: the icon works as before
@@ -131,6 +132,25 @@ test('an open popup shows Share when the site opens or the server is back, witho
   assert.ok(await until(() => p.click('Agent:KIM', 'Share'), 4000), await p.text());
   assert.ok(await until(async () => (await c1.listTabs()).includes('?while-open')));
   await p.close();
+  await closeTab(tab);
+});
+
+test('a request that changes under the pointer cannot be shared by that click: Share waits after a refresh', async () => {
+  const tab = await userTab('/listing-cards/?swap');
+  await c2.requestTab('no-such-site.example'); // keeps the popup refreshing
+  await c1.requestTab('no-such-site.example');
+  const p = await openPopup();
+  // note the state of each Share button at the moment it appears
+  await p.run(
+    `globalThis.seen = []; new MutationObserver(() => { for (const b of document.querySelectorAll('button.share')) if (!b.seen) { b.seen = true; seen.push(b.disabled); } }).observe(document.body, { childList: true, subtree: true });`,
+  );
+  await c1.requestTab('listing-cards', 'something else'); // the agent swaps its request while the user looks
+  assert.ok(await until(async () => (await p.run('seen.length')) > 0, 4000));
+  assert.deepEqual(await p.run('seen'), [true]);
+  assert.ok(await until(() => p.run(`!document.querySelector('button.share').disabled`), 3000), 'it works a moment later');
+  assert.doesNotMatch(await c1.listTabs(), /\?swap/);
+  await p.close();
+  await sw('globalThis.bbmExpireRequests(Date.now() + 11 * 60_000)');
   await closeTab(tab);
 });
 
@@ -433,6 +453,26 @@ test('a tab taken back and shared again keeps its new debugger when the old atta
   c1.openTimeoutMs = 20_000;
   assert.equal(await sw(`chrome.debugger.getTargets().then((ts) => ts.find((t) => t.tabId === ${tab}).attached)`), true);
   assert.equal(await fresh.evaluate('1 + 1'), '2');
+  // shared again but not used yet: a late attach of the old share has nothing to protect and lets go
+  const sharedAgain = async () => {
+    await menu('unshare');
+    await until(() => !c1.byTarget.has(String(tab)));
+    await menu('share:0');
+    return sidOf();
+  };
+  const sid = await sharedAgain();
+  const { attach } = b1;
+  b1.attach = async (id) => {
+    await new Promise((r) => setTimeout(r, 1200));
+    return attach.call(b1, id);
+  };
+  c1.openTimeoutMs = 300;
+  await assert.rejects(c1.tab(sid), /did not answer/);
+  b1.attach = attach;
+  c1.openTimeoutMs = 20_000;
+  await sharedAgain();
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await sw(`chrome.debugger.getTargets().then((ts) => ts.find((t) => t.tabId === ${tab}).attached)`), false);
   await closeTab(tab);
 });
 
